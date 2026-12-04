@@ -1,0 +1,207 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register, SessionPromptCache, SessionRateLimit, SessionContextUsage } from 'claude-code'
+
+import type { Limit, Meters, Rewrite } from '../types'
+
+const EMPTY: Meters = { context: null, fiveHour: null, sevenDay: null, cacheExpiresAt: null }
+
+const meters = atom({ plugin: 'master-bar', key: 'meters' } as const, EMPTY)
+const minute = atom({ plugin: 'master-bar', key: 'minute' } as const, 0)
+const rewrite = atom({ plugin: 'master-bar', key: 'rewrite' } as const, { status: 'idle' } as Rewrite)
+
+/** Fallback lifetime when the engine reports a warm cache but no expiry: the 1-hour cache. */
+const CACHE_TTL_MS = 3_600_000
+
+export const MASTER_SYSTEM = `You rewrite a draft prompt that a person is about to send to Claude Code, an AI coding agent working in their project.
+
+Turn the draft into a stronger, more ambitious prompt:
+- Keep the person's intent, facts, names, paths, code and constraints exactly. Never invent requirements they would not want, and never drop one they gave.
+- State the goal and the outcome that would make it a clear success, then raise the bar: ask for the complete, polished, production-quality version rather than the minimum.
+- Add what a senior engineer would ask for: edge cases, tests that prove it works, verification steps, and a short report of what was done and anything left open.
+- Make it specific and well structured (short sections or a numbered list where that helps), in the person's own voice, written to Claude.
+- If the draft is ambiguous, tell Claude to make reasonable choices and state them, rather than asking you.
+
+Reply with the rewritten prompt only: no preamble, no quotes, no code fence around it, no commentary.`
+
+function toMeters(context: SessionContextUsage | undefined, limits: readonly SessionRateLimit[], cache: SessionPromptCache | undefined, now: number): Meters {
+  const pick = (kind: string): Limit | null => {
+    const l = limits.find(x => x.kind === kind)
+    return l ? { percentUsed: l.percentUsed, resetsAt: l.resetsAt } : null
+  }
+  let cacheExpiresAt: number | null = null
+  if (cache?.isWarm) cacheExpiresAt = cache.expiresAt ?? now + CACHE_TTL_MS
+  return {
+    context: context?.percent ?? null,
+    fiveHour: pick('five_hour'),
+    sevenDay: pick('seven_day'),
+    cacheExpiresAt,
+  }
+}
+
+const same = (a: Meters, b: Meters) => JSON.stringify(a) === JSON.stringify(b)
+
+export function cacheLabel(expiresAt: number | null, now: number): { isWarm: boolean; text: string } {
+  const left = expiresAt === null ? 0 : expiresAt - now
+  if (left <= 0) return { isWarm: false, text: 'cache cold' }
+  return { isWarm: true, text: `cache warm ${Math.max(1, Math.ceil(left / 60_000))}m` }
+}
+
+function tone(pct: number): 'success' | 'warning' | 'error' {
+  return pct >= 85 ? 'error' : pct >= 60 ? 'warning' : 'success'
+}
+const HEX = { success: '#3fb950', warning: '#d29922', error: '#f85149' } as const
+
+/** A quarter-step ring glyph for the terminal, which draws no SVG. */
+export function glyph(pct: number): string {
+  return ['○', '◔', '◑', '◕', '●'][Math.min(4, Math.max(0, Math.round(pct / 25)))] ?? '●'
+}
+
+export function ringSvg(pct: number, title = ''): string {
+  const esc = title.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+  const r = 8, c = 2 * Math.PI * r
+  const fill = (Math.min(100, Math.max(0, pct)) / 100) * c
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">` +
+    (esc ? `<title>${esc}</title>` : '') +
+    `<circle cx="11" cy="11" r="${r}" fill="none" stroke="#8888" stroke-width="3"/>` +
+    `<circle cx="11" cy="11" r="${r}" fill="none" stroke="${HEX[tone(pct)]}" stroke-width="3" stroke-linecap="round" ` +
+    `stroke-dasharray="${fill.toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 11 11)"/></svg>`
+}
+
+function resetsIn(iso: string | undefined, now: number): string {
+  if (!iso) return ''
+  const ms = Date.parse(iso) - now
+  if (!(ms > 0)) return ''
+  const h = Math.floor(ms / 3_600_000), m = Math.round((ms % 3_600_000) / 60_000)
+  return h >= 24 ? `, resets in ${Math.floor(h / 24)}d ${h % 24}h` : `, resets in ${h}h ${m}m`
+}
+
+async function master($: EngineInterface, model: string) {
+  if ((await read($, rewrite)).status === 'busy') return
+  const draft = (await $.prompt.read()).text
+  if (!draft.trim()) {
+    $.ui.toast('Master prompt: type a draft in the prompt box first.')
+    return
+  }
+  await update($, rewrite, () => ({ status: 'busy' }) as Rewrite)
+  try {
+    const r = await $.model.complete({ model, system: MASTER_SYSTEM, prompt: draft, maxTokens: 4096 })
+    if (!r.isAnswered || !r.text.trim()) {
+      $.ui.toast(`Master prompt failed: ${r.isAnswered ? 'empty reply' : r.reason}. Your draft is unchanged.`)
+      await update($, rewrite, () => ({ status: 'idle' }) as Rewrite)
+      return
+    }
+    const rewritten = r.text.trim()
+    if ((await $.prompt.read()).text !== draft) {
+      $.ui.toast('Master prompt: you edited the draft while it was rewriting, so it was left as you typed it.')
+      await update($, rewrite, () => ({ status: 'idle' }) as Rewrite)
+      return
+    }
+    const filled = await $.prompt.fill({ text: rewritten, mode: 'replace' })
+    if (!filled.isFilled) {
+      $.ui.toast('Master prompt: the prompt box could not take the rewrite (a dialog is open?).')
+      await update($, rewrite, () => ({ status: 'idle' }) as Rewrite)
+      return
+    }
+    await update($, rewrite, () => ({ status: 'done', original: draft, rewritten }) as Rewrite)
+  } catch (err) {
+    $.ui.toast(`Master prompt failed: ${String(err)}. Your draft is unchanged.`)
+    await update($, rewrite, () => ({ status: 'idle' }) as Rewrite)
+  }
+}
+
+async function undo($: EngineInterface) {
+  const rw = await read($, rewrite)
+  if (rw.status !== 'done') return
+  await $.prompt.fill({ text: rw.original, mode: 'replace' })
+  await update($, rewrite, () => ({ status: 'idle' }) as Rewrite)
+}
+
+export const register: Register = (on, options) => {
+  const model = typeof options?.model === 'string' && options.model ? options.model : 'opus'
+
+  on('session.start', async ($, e, next) => {
+    const result = await next(e)
+    const refresh = async () => {
+      const now = await $.clock.now()
+      const u = await $.session.usage()
+      const m = toMeters(u.context, u.rateLimits, u.promptCache, now)
+      if (!same(await read($, meters), m)) await update($, meters, () => m)
+      const min = Math.floor(now / 60_000)
+      if ((await read($, minute)) !== min) await update($, minute, () => min)
+    }
+    await refresh()
+    // Local reads only: no model calls. Keeps the cache countdown moving between turns.
+    $.clock.every(30_000, () => void refresh().catch(() => {}))
+    return result
+  })
+
+  // Claude Code pushes its own figures after each turn and when a limit moves.
+  on('session.measure', async ($, e, next) => {
+    const m = toMeters(e.context, e.rateLimits, e.promptCache, await $.clock.now())
+    if (!same(await read($, meters), m)) await update($, meters, () => m)
+    return next(e)
+  })
+
+  // Sending the prompt retires the Undo button. Never blocks a submission.
+  on('prompt.submit', async ($, e, next) => {
+    const sent = await next(e)
+    if ((await read($, rewrite)).status === 'done') await update($, rewrite, () => ({ status: 'idle' }) as Rewrite)
+    return sent
+  }).catch(($, e, next) => next(e))
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey) return next(e)
+
+    const m = await read($, meters)
+    const now = (await read($, minute)) * 60_000 || (await $.clock.now())
+    const rw = await read($, rewrite)
+    const cache = cacheLabel(m.cacheExpiresAt, now)
+
+    const rings: { key: string; name: string; pct: number | null; detail: string }[] = [
+      { key: 'ctx', name: 'context', pct: m.context, detail: 'of the context window used' },
+      { key: '5h', name: '5h', pct: m.fiveHour?.percentUsed ?? null, detail: `of the 5-hour limit used${resetsIn(m.fiveHour?.resetsAt, now)}` },
+      { key: '7d', name: '7d', pct: m.sevenDay?.percentUsed ?? null, detail: `of the 7-day limit used${resetsIn(m.sevenDay?.resetsAt, now)}` },
+    ]
+
+    const busy = rw.status === 'busy'
+    if (e.surface === 'terminal') {
+      const { Box, Text, Button } = $.ui.resolve(e)
+      return (
+        <Box flexDirection="row" gap={2}>
+          {rings.map(r => (
+            <Text key={r.key}>
+              <Text color={r.pct === null ? 'inactive' : tone(r.pct)}>{r.pct === null ? '○' : glyph(r.pct)}</Text>
+              <Text dimColor> {r.name} </Text>
+              <Text>{r.pct === null ? '–' : `${Math.round(r.pct)}%`}</Text>
+            </Text>
+          ))}
+          <Text color={cache.isWarm ? 'warning' : 'inactive'}>{cache.isWarm ? '◆' : '◇'} {cache.text}</Text>
+          <Button key="master" label={busy ? 'Mastering…' : 'Master prompt'} variant="primary" hotkey="m" onPress={() => master($, model)} />
+          {rw.status === 'done' ? <Button key="undo" label="Undo" hotkey="u" onPress={() => undo($)} /> : null}
+        </Box>
+      )
+    }
+
+    const { Box, Text, Button, Svg } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="row" gap={2} alignItems="center">
+        {rings.map(r => (
+          <Box key={r.key} flexDirection="row" gap={1} alignItems="center">
+            <Svg
+              source={ringSvg(r.pct ?? 0, r.pct === null ? `${r.name}: no reading yet` : `${Math.round(r.pct)}% ${r.detail}`)}
+              alt={r.pct === null ? `${r.name}: no reading yet` : `${Math.round(r.pct)}% ${r.detail}`}
+              isInteractive
+              width={22}
+              height={22}
+            />
+            <Text dimColor size="footnote">{r.name}</Text>
+            <Text size="footnote" tabular>{r.pct === null ? '–' : `${Math.round(r.pct)}%`}</Text>
+          </Box>
+        ))}
+        <Text size="footnote" color={cache.isWarm ? 'warning' : 'inactive'}>{cache.isWarm ? '● ' : '○ '}{cache.text}</Text>
+        <Button key="master" label={busy ? 'Mastering…' : 'Master prompt'} variant="primary" onPress={() => master($, model)} />
+        {rw.status === 'done' ? <Button key="undo" label="Undo" onPress={() => undo($)} /> : null}
+      </Box>
+    )
+  })
+}

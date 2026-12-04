@@ -1,0 +1,26 @@
+export type Limit = { percentUsed: number; resetsAt?: string }
+
+export type Meters = {
+  /** Context window fill, 0-100; null before the first response. */
+  context: number | null
+  fiveHour: Limit | null
+  sevenDay: Limit | null
+  /** When the prompt cache expires, in clock ms; null when cold or unknown. */
+  cacheExpiresAt: number | null
+}
+
+export type Rewrite =
+  | { status: 'idle' }
+  | { status: 'busy' }
+  | { status: 'done'; original: string; rewritten: string }
+
+declare module 'claude-code' {
+  interface PluginState {
+    'master-bar': {
+      meters: Meters
+      /** The clock, in whole minutes, so the cache countdown redraws once a minute. */
+      minute: number
+      rewrite: Rewrite
+    }
+  }
+}

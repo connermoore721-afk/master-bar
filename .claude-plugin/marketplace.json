@@ -1,0 +1,13 @@
+{
+  "name": "master-bar",
+  "owner": {
+    "name": "master-bar"
+  },
+  "plugins": [
+    {
+      "name": "master-bar",
+      "source": "./"
+    }
+  ],
+  "description": "The master-bar Claude Code mod."
+}

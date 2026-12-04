@@ -1,0 +1,20 @@
+{
+  "name": "master-bar",
+  "version": "0.1.0",
+  "description": "A bar above the prompt: context and usage-limit rings, prompt-cache warmth, and a Master prompt button that rewrites your draft.",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "model": {
+      "type": "string",
+      "title": "Master prompt model",
+      "description": "The model the Master prompt button calls to rewrite your draft.",
+      "default": "opus",
+      "options": [
+        "opus",
+        "sonnet",
+        "haiku"
+      ]
+    }
+  },
+  "license": "MIT"
+}

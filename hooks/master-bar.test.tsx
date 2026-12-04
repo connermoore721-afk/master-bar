@@ -1,0 +1,190 @@
+import { expect, mock, test } from 'claude-code/testing'
+import type { On, SessionUsage } from 'claude-code'
+import type { Engine } from 'claude-code/testing'
+
+const T0 = 1_800_000_000_000
+
+const BAND = {
+  plugin: 'master-bar',
+  component: 'AbovePrompt',
+  props: {
+    hasSurvey: false,
+    isCollapsed: false,
+    isWorking: false,
+    maxRows: 10,
+    bodyColumns: 100,
+    scroll: { offset: 0, bodyRows: 9 },
+    view: {},
+  },
+} as const
+
+const SURFACES = ['terminal', 'desktop'] as const
+
+function usage(over: Partial<SessionUsage> = {}): SessionUsage {
+  return {
+    startedAt: T0,
+    context: { window: 200_000, tokens: 84_000, percent: 42 },
+    rateLimits: [
+      { kind: 'five_hour', percentUsed: 63.5, resetsAt: new Date(T0 + 2 * 3_600_000).toISOString() },
+      { kind: 'seven_day', percentUsed: 91 },
+    ],
+    promptCache: { isWarm: true, expiresAt: T0 + 37 * 60_000, ttl: '1h' },
+    ...over,
+  }
+}
+
+/** Stands in for the engine: Claude Code's figures, a prompt box, and a model that counts its calls. */
+function world(on: On, u: SessionUsage, reply = 'MASTERED PROMPT', whileThinking?: () => void) {
+  const clock = mock.clock(on, { now: T0 })
+  const box = { text: '', cursor: 0 }
+  const calls: { system?: string; prompt: string; model: string }[] = []
+  on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
+  on('session.measure', (_, e) => ({ changed: e.changed }) as never)
+  on('session.usage', () => ({ value: u }))
+  on('prompt.read', () => ({ value: { ...box } }))
+  on('prompt.fill', (_, e) => {
+    box.text = e.text
+    box.cursor = e.text.length
+    return { isFilled: true, text: box.text, cursor: box.cursor }
+  })
+  on('model.complete', (_, e) => {
+    calls.push({ system: e.system, prompt: e.prompt, model: e.model })
+    whileThinking?.()
+    return {
+      value: {
+        isAnswered: true,
+        text: reply,
+        model: e.model,
+        usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      },
+    } as never
+  })
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(String((e as { text?: unknown }).text))
+    return { value: undefined } as never
+  })
+  return { clock, box, calls, toasts }
+}
+
+const start = ($: Engine, surface: 'terminal' | 'desktop') =>
+  $.session.start({ cwd: '/', surface, isInteractive: true } as never)
+
+test('rings, cache and button are drawn from Claude Code numbers, with no model call', async ($, on) => {
+  const { calls } = world(on, usage())
+  for (const surface of SURFACES) {
+    await start($, surface)
+    const ui = await $.ui.mount({ ...BAND, surface })
+    const all = (await ui.findAll({ type: 'Text' })).map(t => t.text).join(' | ')
+    expect(all).toContain('42%')
+    expect(all).toContain('64%') // 63.5 rounds
+    expect(all).toContain('91%')
+    expect(all).toContain('cache warm 37m')
+    expect(await ui.find({ type: 'Button', key: 'master' })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'undo' })).toBeUndefined()
+    if (surface === 'desktop') {
+      const svgs = await ui.findAll({ type: 'Svg' })
+      expect(svgs).toHaveLength(3)
+      expect(String(svgs[1]?.props.alt)).toContain('of the 5-hour limit used, resets in 2h 0m')
+    }
+    await ui.unmount()
+  }
+  expect(calls).toHaveLength(0)
+})
+
+test('the cache counts down and goes cold an hour after the last request', async ($, on) => {
+  const { clock } = world(on, usage({ promptCache: { isWarm: true, expiresAt: T0 + 60 * 60_000, ttl: '1h' } }))
+  await start($, 'terminal')
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /cache/ }))?.text).toContain('cache warm 60m')
+  await clock.advance(45 * 60_000)
+  expect((await ui.find({ type: 'Text', text: /cache/ }))?.text).toContain('cache warm 15m')
+  await clock.advance(16 * 60_000)
+  expect((await ui.find({ type: 'Text', text: /cache/ }))?.text).toContain('cache cold')
+  await ui.unmount()
+})
+
+test('cold before the first response, and no limits off a subscription', async ($, on) => {
+  world(on, usage({ promptCache: undefined, rateLimits: [], context: { window: 200_000 } }))
+  await start($, 'desktop')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const all = (await ui.findAll({ type: 'Text' })).map(t => t.text).join(' | ')
+  expect(all).toContain('cache cold')
+  expect(all).toContain('–')
+  await ui.unmount()
+})
+
+test('session.measure pushes new figures into the bar', async ($, on) => {
+  world(on, usage())
+  await start($, 'terminal')
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await $.session.measure({
+    context: { window: 200_000, tokens: 180_000, percent: 90 },
+    rateLimits: [{ kind: 'five_hour', percentUsed: 70 }, { kind: 'seven_day', percentUsed: 92 }],
+    promptCache: { isWarm: true, expiresAt: T0 + 59 * 60_000, ttl: '1h' },
+    changed: ['context', 'rateLimits', 'promptCache'],
+  } as never)
+  const all = (await ui.findAll({ type: 'Text' })).map(t => t.text).join(' | ')
+  expect(all).toContain('90%')
+  expect(all).toContain('70%')
+  expect(all).toContain('cache warm 59m')
+  await ui.unmount()
+})
+
+test('Master prompt rewrites the draft into the box, once per press, and Undo restores it', async ($, on) => {
+  const { box, calls } = world(on, usage())
+  for (const surface of SURFACES) {
+    calls.length = 0
+    await start($, surface)
+    box.text = 'fix the login bug'
+    const ui = await $.ui.mount({ ...BAND, surface })
+    await ui.press({ key: 'master' })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.prompt).toBe('fix the login bug')
+    expect(calls[0]?.model).toBe('opus')
+    expect(calls[0]?.system).toContain('stronger, more ambitious prompt')
+    expect(box.text).toBe('MASTERED PROMPT')
+    expect(await ui.find({ type: 'Button', key: 'undo' })).toBeDefined()
+    await ui.press({ key: 'undo' })
+    expect(box.text).toBe('fix the login bug')
+    expect(await ui.find({ type: 'Button', key: 'undo' })).toBeUndefined()
+    expect(calls).toHaveLength(1)
+    await ui.unmount()
+  }
+})
+
+test('an empty draft makes no model call', async ($, on) => {
+  const { calls, box, toasts } = world(on, usage())
+  await start($, 'terminal')
+  box.text = '   '
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'master' })
+  expect(calls).toHaveLength(0)
+  expect(box.text).toBe('   ')
+  expect(toasts.join()).toContain('type a draft')
+  await ui.unmount()
+})
+
+test('a draft edited while rewriting is left alone', async ($, on) => {
+  const { calls, box, toasts } = world(on, usage(), 'MASTERED PROMPT', () => {
+    box.text = 'fix the login bug, and the logout one'
+  })
+  await start($, 'terminal')
+  box.text = 'fix the login bug'
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'master' })
+  expect(calls).toHaveLength(1)
+  expect(box.text).toBe('fix the login bug, and the logout one')
+  expect(toasts.join()).toContain('left as you typed it')
+  await ui.unmount()
+})
+
+test('the model option picks the model', { options: { model: 'sonnet' } }, async ($, on) => {
+  const { calls, box } = world(on, usage())
+  await start($, 'desktop')
+  box.text = 'write a README'
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'master' })
+  expect(calls[0]?.model).toBe('sonnet')
+  await ui.unmount()
+})
