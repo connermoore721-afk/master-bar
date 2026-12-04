@@ -94,7 +94,7 @@ export function ringSvg(pct: number, title = '', label = ''): string {
     (pct >= 90 ? `<circle cx="11" cy="11" r="10.2" fill="none" stroke="${HEX.error}" stroke-opacity=".35" stroke-width="1.4"/>` : '') +
     `<circle cx="11" cy="11" r="6.6" fill="#161b22"/>` +
     `<circle cx="11" cy="11" r="8" fill="none" stroke="#80808040" stroke-width="2.5"/>` +
-    ringArc(pct, 'url(#g)') +
+    ringArc(pct, 'url(#g)', true) +
     (label ? `<text x="11" y="11" text-anchor="middle" dominant-baseline="central" font-family="system-ui,Segoe UI,sans-serif" font-size="6.2" font-weight="600" fill="#e6e6e6">${esc(label)}</text>` : '') +
     `</svg>`
 }
@@ -120,13 +120,14 @@ export function cacheSvg(leftMs: number, ttlMs: number, title: string): string {
 }
 
 /** The used share as an arc from 12 o'clock, clockwise: a plain path, drawn the same everywhere. */
-export function ringArc(pct: number, color: string): string {
+export function ringArc(pct: number, color: string, sweep = false): string {
   const f = Math.min(100, Math.max(0, pct)) / 100
   if (f <= 0) return ''
   if (f >= 1) return `<circle cx="11" cy="11" r="8" fill="none" stroke="${color}" stroke-width="2.5"/>`
   const a = f * 2 * Math.PI
   const x = (11 + 8 * Math.sin(a)).toFixed(2), y = (11 - 8 * Math.cos(a)).toFixed(2)
-  return `<path d="M 11 3 A 8 8 0 ${f > 0.5 ? 1 : 0} 1 ${x} ${y}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round"/>`
+  return `<path d="M 11 3 A 8 8 0 ${f > 0.5 ? 1 : 0} 1 ${x} ${y}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round"` +
+    (sweep ? ` pathLength="100" stroke-dasharray="100"><animate attributeName="stroke-dashoffset" from="100" to="0" dur="0.7s" fill="freeze" calcMode="spline" keySplines="0.2 0.8 0.2 1" keyTimes="0;1"/></path>` : `/>`)
 }
 
 /** `2h 10m`, `3d 4h`, `12m`: how long until `iso`; '' when past or unknown. */

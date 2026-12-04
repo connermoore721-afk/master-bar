@@ -190,7 +190,8 @@ test('each ring fills only its share', async () => {
   expect(ringSvg(0)).not.toContain('<path')
   expect(ringSvg(58)).toMatch(/A 8 8 0 1 1 /)
   expect(ringSvg(25)).toMatch(/A 8 8 0 0 1 19\.00 11\.00/)
-  expect(ringSvg(58)).not.toContain('dasharray')
+  expect(ringSvg(58)).toContain('<animate attributeName="stroke-dashoffset"')
+  expect(ringSvg(58)).toContain('fill="freeze"')
 })
 
 test('cold before the first response, and no limits off a subscription', async ($, on) => {
