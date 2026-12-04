@@ -154,6 +154,18 @@ test('the cache shifts color as it cools', async ($, on) => {
   await ui.unmount()
 })
 
+test('a limit at 90% or more is flagged', async ($, on) => {
+  world(on, usage())
+  for (const surface of SURFACES) {
+    await start($, surface)
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect(await ui.find({ type: 'Text', text: /⚠/ })).toBeDefined()
+    await ui.unmount()
+  }
+  expect(ringSvg(91)).toContain('stroke-opacity')
+  expect(ringSvg(58)).not.toContain('stroke-opacity')
+})
+
 test('each ring fills only its share', async () => {
   expect(ringSvg(0)).not.toContain('<path')
   expect(ringSvg(58)).toMatch(/A 8 8 0 1 1 /)

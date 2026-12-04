@@ -85,6 +85,7 @@ export function ringSvg(pct: number, title = '', label = ''): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">` +
     (title ? `<title>${esc(title)}</title>` : '') +
     `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${GRAD[tone(pct)][0]}"/><stop offset="1" stop-color="${GRAD[tone(pct)][1]}"/></linearGradient></defs>` +
+    (pct >= 90 ? `<circle cx="11" cy="11" r="10.2" fill="none" stroke="${HEX.error}" stroke-opacity=".35" stroke-width="1.4"/>` : '') +
     `<circle cx="11" cy="11" r="6.6" fill="#161b22"/>` +
     `<circle cx="11" cy="11" r="8" fill="none" stroke="#80808040" stroke-width="2.5"/>` +
     ringArc(pct, 'url(#g)') +
@@ -255,7 +256,7 @@ export const register: Register = (on, options) => {
             <Text key={r.key}>
               <Text color={r.pct === null ? 'inactive' : tone(r.pct)}>{r.pct === null ? '○' : glyph(r.pct)}</Text>
               <Text dimColor> {r.name} </Text>
-              <Text>{r.pct === null ? '–' : `${Math.round(r.pct)}%`}</Text>
+              <Text bold={r.pct !== null && r.pct >= 90} color={r.pct !== null && r.pct >= 90 ? 'error' : undefined}>{r.pct === null ? '–' : `${Math.round(r.pct)}%`}{r.pct !== null && r.pct >= 90 ? ' ⚠' : ''}</Text>
             </Text>
           ))}
           <Text color={cache.isWarm ? 'warning' : 'inactive'}>{cache.isWarm ? '◆' : '◇'} {cache.text}</Text>
@@ -282,8 +283,9 @@ export const register: Register = (on, options) => {
             />
             <Box flexDirection="column">
               <Text size="footnote">
-                <Text weight="semibold" tabular>{r.pct === null ? '–' : `${Math.round(r.pct)}%`}</Text>
+                <Text weight="semibold" tabular color={r.pct !== null && r.pct >= 90 ? 'error' : undefined}>{r.pct === null ? '–' : `${Math.round(r.pct)}%`}</Text>
                 <Text dimColor> {r.name}</Text>
+                {r.pct !== null && r.pct >= 90 ? <Text color="error"> ⚠</Text> : null}
               </Text>
               {r.caption ? <Text size="caption" dimColor tabular>{r.caption}</Text> : null}
             </Box>
