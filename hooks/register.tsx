@@ -59,6 +59,8 @@ function tone(pct: number): 'success' | 'warning' | 'error' {
   return pct >= 85 ? 'error' : pct >= 60 ? 'warning' : 'success'
 }
 const HEX = { success: '#3fb950', warning: '#d29922', error: '#f85149' } as const
+/** Each tone's gradient, light end first. */
+const GRAD = { success: ['#7ee787', '#2ea043'], warning: ['#f2cc60', '#bb8009'], error: ['#ffa198', '#da3633'] } as const
 
 /** A quarter-step ring glyph for the terminal, which draws no SVG. */
 export function glyph(pct: number): string {
@@ -69,8 +71,10 @@ export function ringSvg(pct: number, title = '', label = ''): string {
   const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;')
   return `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">` +
     (title ? `<title>${esc(title)}</title>` : '') +
+    `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${GRAD[tone(pct)][0]}"/><stop offset="1" stop-color="${GRAD[tone(pct)][1]}"/></linearGradient></defs>` +
+    `<circle cx="11" cy="11" r="6.6" fill="#161b22"/>` +
     `<circle cx="11" cy="11" r="8" fill="none" stroke="#80808040" stroke-width="2.5"/>` +
-    ringArc(pct, HEX[tone(pct)]) +
+    ringArc(pct, 'url(#g)') +
     (label ? `<text x="11" y="11" text-anchor="middle" dominant-baseline="central" font-family="system-ui,Segoe UI,sans-serif" font-size="6.2" font-weight="600" fill="#e6e6e6">${esc(label)}</text>` : '') +
     `</svg>`
 }
@@ -82,7 +86,7 @@ export function ringArc(pct: number, color: string): string {
   if (f >= 1) return `<circle cx="11" cy="11" r="8" fill="none" stroke="${color}" stroke-width="2.5"/>`
   const a = f * 2 * Math.PI
   const x = (11 + 8 * Math.sin(a)).toFixed(2), y = (11 - 8 * Math.cos(a)).toFixed(2)
-  return `<path d="M 11 3 A 8 8 0 ${f > 0.5 ? 1 : 0} 1 ${x} ${y}" fill="none" stroke="${color}" stroke-width="2.5"/>`
+  return `<path d="M 11 3 A 8 8 0 ${f > 0.5 ? 1 : 0} 1 ${x} ${y}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round"/>`
 }
 
 function resetsIn(iso: string | undefined, now: number): string {
