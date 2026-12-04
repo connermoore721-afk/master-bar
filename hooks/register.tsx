@@ -211,7 +211,8 @@ export const register: Register = (on, options) => {
 
     const { Box, Text, Button, Svg } = $.ui.resolve(e)
     return (
-      <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1} alignItems="center">
+      <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1} alignItems="center"
+        borderStyle="round" borderColor="promptBorder" paddingX={2} paddingY={1}>
         {rings.map(r => (
           <Box key={r.key} flexDirection="row" gap={1} alignItems="center">
             <Svg
