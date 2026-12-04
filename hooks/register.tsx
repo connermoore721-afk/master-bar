@@ -65,22 +65,24 @@ export function glyph(pct: number): string {
   return ['○', '◔', '◑', '◕', '●'][Math.min(4, Math.max(0, Math.round(pct / 25)))] ?? '●'
 }
 
-export function ringSvg(pct: number, title = ''): string {
-  const esc = title.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+export function ringSvg(pct: number, title = '', label = ''): string {
+  const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;')
   return `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">` +
-    (esc ? `<title>${esc}</title>` : '') +
-    `<circle cx="11" cy="11" r="8" fill="none" stroke="#80808060" stroke-width="3"/>` +
-    ringArc(pct, HEX[tone(pct)]) + `</svg>`
+    (title ? `<title>${esc(title)}</title>` : '') +
+    `<circle cx="11" cy="11" r="8" fill="none" stroke="#80808040" stroke-width="2.5"/>` +
+    ringArc(pct, HEX[tone(pct)]) +
+    (label ? `<text x="11" y="11" text-anchor="middle" dominant-baseline="central" font-family="system-ui,Segoe UI,sans-serif" font-size="6.2" font-weight="600" fill="#e6e6e6">${esc(label)}</text>` : '') +
+    `</svg>`
 }
 
 /** The used share as an arc from 12 o'clock, clockwise: a plain path, drawn the same everywhere. */
 export function ringArc(pct: number, color: string): string {
   const f = Math.min(100, Math.max(0, pct)) / 100
   if (f <= 0) return ''
-  if (f >= 1) return `<circle cx="11" cy="11" r="8" fill="none" stroke="${color}" stroke-width="3"/>`
+  if (f >= 1) return `<circle cx="11" cy="11" r="8" fill="none" stroke="${color}" stroke-width="2.5"/>`
   const a = f * 2 * Math.PI
   const x = (11 + 8 * Math.sin(a)).toFixed(2), y = (11 - 8 * Math.cos(a)).toFixed(2)
-  return `<path d="M 11 3 A 8 8 0 ${f > 0.5 ? 1 : 0} 1 ${x} ${y}" fill="none" stroke="${color}" stroke-width="3"/>`
+  return `<path d="M 11 3 A 8 8 0 ${f > 0.5 ? 1 : 0} 1 ${x} ${y}" fill="none" stroke="${color}" stroke-width="2.5"/>`
 }
 
 function resetsIn(iso: string | undefined, now: number): string {
@@ -216,11 +218,11 @@ export const register: Register = (on, options) => {
         {rings.map(r => (
           <Box key={r.key} flexDirection="row" gap={1} alignItems="center">
             <Svg
-              source={ringSvg(r.pct ?? 0, r.pct === null ? `${r.name}: no reading yet` : `${Math.round(r.pct)}% ${r.detail}`)}
+              source={ringSvg(r.pct ?? 0, r.pct === null ? `${r.name}: no reading yet` : `${Math.round(r.pct)}% ${r.detail}`, r.pct === null ? '–' : `${Math.round(r.pct)}`)}
               alt={r.pct === null ? `${r.name}: no reading yet` : `${Math.round(r.pct)}% ${r.detail}`}
               isInteractive
-              width={22}
-              height={22}
+              width={34}
+              height={34}
             />
             <Text dimColor size="footnote">{r.name}</Text>
             <Text size="footnote" tabular>{r.pct === null ? '–' : `${Math.round(r.pct)}%`}</Text>
