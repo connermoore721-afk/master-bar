@@ -172,6 +172,20 @@ test('the terminal draws a five-cell meter', () => {
   expect(meter(100)).toEqual({ on: '▰▰▰▰▰', off: '' })
 })
 
+test('a narrow window keeps every number and drops the extras', async ($, on) => {
+  world(on, usage())
+  for (const surface of SURFACES) {
+    await start($, surface)
+    const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: 60 } })
+    const all = (await ui.findAll({ type: 'Text' })).map(t => t.text).join(' | ')
+    for (const n of ['42%', '64%', '91%', 'cache warm 37m']) expect(all).toContain(n)
+    expect(all).not.toContain('resets')
+    expect(all).not.toContain('▰')
+    expect(all).not.toContain('prompt cache')
+    await ui.unmount()
+  }
+})
+
 test('each ring fills only its share', async () => {
   expect(ringSvg(0)).not.toContain('<path')
   expect(ringSvg(58)).toMatch(/A 8 8 0 1 1 /)

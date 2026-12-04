@@ -254,16 +254,18 @@ export const register: Register = (on, options) => {
     ]
 
     const busy = rw.status === 'busy'
+    /** A narrow window: drop captions and dividers, keep every number. */
+    const compact = e.props.bodyColumns < 90
     if (e.surface === 'terminal') {
       const { Box, Text, Button, Progress } = $.ui.resolve(e)
       return (
-        <Box flexDirection="row" gap={2}>
+        <Box flexDirection="row" flexWrap="wrap" columnGap={compact ? 1 : 2}>
           {rings.map(r => (
             <Text key={r.key}>
-              <Text dimColor>{r.name} </Text>
-              <Text color={r.pct === null ? 'inactive' : tone(r.pct)}>{meter(r.pct ?? 0).on}</Text>
-              <Text color="inactive">{meter(r.pct ?? 0).off}</Text>
-              <Text> </Text>
+              <Text dimColor>{compact && r.key === 'ctx' ? 'ctx' : r.name} </Text>
+              {compact ? null : <Text color={r.pct === null ? 'inactive' : tone(r.pct)}>{meter(r.pct ?? 0).on}</Text>}
+              {compact ? null : <Text color="inactive">{meter(r.pct ?? 0).off}</Text>}
+              {compact ? null : <Text> </Text>}
               <Text bold={r.pct !== null && r.pct >= 90} color={r.pct !== null && r.pct >= 90 ? 'error' : undefined}>{r.pct === null ? '–' : `${Math.round(r.pct)}%`}{r.pct !== null && r.pct >= 90 ? ' ⚠' : ''}</Text>
               {r.key !== 'ctx' && r.caption && e.props.bodyColumns >= 110 ? <Text dimColor> ↻{r.caption.replace('resets ', '')}</Text> : null}
             </Text>
@@ -271,8 +273,8 @@ export const register: Register = (on, options) => {
           <Text color="promptBorder">│</Text>
           <Text>
             <Text color={CACHE_TONE[urgency]}>{cache.isWarm ? '◆' : '◇'} {cache.text}</Text>
-            {cache.isWarm ? <Text color={CACHE_TONE[urgency]}> {meter(((m.cacheExpiresAt ?? now) - now) / (m.cacheTtlMs ?? CACHE_TTL_MS) * 100).on}</Text> : null}
-            {cache.isWarm ? <Text color="inactive">{meter(((m.cacheExpiresAt ?? now) - now) / (m.cacheTtlMs ?? CACHE_TTL_MS) * 100).off}</Text> : null}
+            {cache.isWarm && !compact ? <Text color={CACHE_TONE[urgency]}> {meter(((m.cacheExpiresAt ?? now) - now) / (m.cacheTtlMs ?? CACHE_TTL_MS) * 100).on}</Text> : null}
+            {cache.isWarm && !compact ? <Text color="inactive">{meter(((m.cacheExpiresAt ?? now) - now) / (m.cacheTtlMs ?? CACHE_TTL_MS) * 100).off}</Text> : null}
             {urgency === 'expiring' ? <Text color="error" bold> expiring</Text> : null}
           </Text>
           <Text color="promptBorder">│</Text>
@@ -303,11 +305,11 @@ export const register: Register = (on, options) => {
                 <Text dimColor> {r.name}</Text>
                 {r.pct !== null && r.pct >= 90 ? <Text color="error"> ⚠</Text> : null}
               </Text>
-              {r.caption ? <Text size="caption" dimColor tabular>{r.caption}</Text> : null}
+              {r.caption && !compact ? <Text size="caption" dimColor tabular>{r.caption}</Text> : null}
             </Box>
           </Box>
         ))}
-        <Text key="div1" color="promptBorder">│</Text>
+        {compact ? null : <Text key="div1" color="promptBorder">│</Text>}
         <Box key="cache" flexDirection="row" gap={1} alignItems="center">
           <Svg
             source={cacheSvg(m.cacheExpiresAt === null ? 0 : m.cacheExpiresAt - now, m.cacheTtlMs ?? CACHE_TTL_MS,
@@ -319,7 +321,7 @@ export const register: Register = (on, options) => {
           />
           <Box flexDirection="column">
             <Text size="footnote" color={CACHE_TONE[urgency]}>{cache.text}</Text>
-            <Text size="caption" dimColor={urgency !== 'expiring'} color={urgency === 'expiring' ? 'error' : undefined}>{CACHE_CAPTION[urgency]}</Text>
+            {compact ? null : <Text size="caption" dimColor={urgency !== 'expiring'} color={urgency === 'expiring' ? 'error' : undefined}>{CACHE_CAPTION[urgency]}</Text>}
           </Box>
         </Box>
         <Box key="spacer" flexGrow={1} />
