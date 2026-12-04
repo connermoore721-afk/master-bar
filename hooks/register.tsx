@@ -31,6 +31,18 @@ export function contextPercent(context: SessionContextUsage | undefined): number
   return context?.breakdown?.percentage ?? context?.percent ?? null
 }
 
+/** The tokens behind `contextPercent`, from the same source. */
+export function contextTokens(context: SessionContextUsage | undefined): { used: number; of: number } | null {
+  const b = context?.breakdown
+  if (b && b.rawMaxTokens > 0) return { used: b.totalTokens, of: b.rawMaxTokens }
+  return context?.tokens !== undefined && context.window > 0 ? { used: context.tokens, of: context.window } : null
+}
+
+/** `34k`, `1.2M`. */
+export function kTokens(n: number): string {
+  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0)}M` : `${Math.round(n / 1000)}k`
+}
+
 function toMeters(context: SessionContextUsage | undefined, limits: readonly SessionRateLimit[], cache: SessionPromptCache | undefined, now: number): Meters {
   const pick = (kind: string): Limit | null => {
     const l = limits.find(x => x.kind === kind)
@@ -110,7 +122,10 @@ function resetsIn(iso: string | undefined, now: number): string {
 async function measureContext($: EngineInterface) {
   const u = await $.session.usage({ breakdown: 'summary' })
   const pct = contextPercent(u.context)
-  if (pct !== null && (await read($, meters)).context !== pct) await update($, meters, m => ({ ...m, context: pct }))
+  const tokens = contextTokens(u.context)
+  const cur = await read($, meters)
+  if (pct !== null && (cur.context !== pct || JSON.stringify(cur.contextTokens) !== JSON.stringify(tokens)))
+    await update($, meters, m => ({ ...m, context: pct, contextTokens: tokens }))
 }
 
 async function master($: EngineInterface, model: string) {
@@ -162,7 +177,8 @@ export const register: Register = (on, options) => {
     const refresh = async () => {
       const now = await $.clock.now()
       const u = await $.session.usage()
-      const m = { ...toMeters(u.context, u.rateLimits, u.promptCache, now), context: (await read($, meters)).context ?? contextPercent(u.context) }
+      const prev = await read($, meters)
+      const m = { ...toMeters(u.context, u.rateLimits, u.promptCache, now), context: prev.context ?? contextPercent(u.context), contextTokens: prev.contextTokens ?? contextTokens(u.context) }
       if (!same(await read($, meters), m)) await update($, meters, () => m)
       const t = Math.floor(now / TICK_MS)
       if ((await read($, tick)) !== t) await update($, tick, () => t)
@@ -177,7 +193,7 @@ export const register: Register = (on, options) => {
   // Claude Code pushes its own figures after each turn and when a limit moves.
   on('session.measure', async ($, e, next) => {
     const prev = await read($, meters)
-    const m = { ...toMeters(e.context, e.rateLimits, e.promptCache, await $.clock.now()), context: prev.context ?? contextPercent(e.context) }
+    const m = { ...toMeters(e.context, e.rateLimits, e.promptCache, await $.clock.now()), context: prev.context ?? contextPercent(e.context), contextTokens: prev.contextTokens ?? contextTokens(e.context) }
     if (!same(prev, m)) await update($, meters, () => m)
     if (e.changed.includes('context')) await measureContext($)
     return next(e)
@@ -201,7 +217,7 @@ export const register: Register = (on, options) => {
 
     const reset = (iso: string | undefined) => (untilShort(iso, now) ? `resets ${untilShort(iso, now)}` : '')
     const rings: { key: string; name: string; pct: number | null; detail: string; caption: string }[] = [
-      { key: 'ctx', name: 'context', pct: m.context, detail: 'of the context window used', caption: 'window' },
+      { key: 'ctx', name: 'context', pct: m.context, detail: 'of the context window used', caption: m.contextTokens ? `${kTokens(m.contextTokens.used)} / ${kTokens(m.contextTokens.of)}` : '' },
       { key: '5h', name: '5h', pct: m.fiveHour?.percentUsed ?? null, detail: `of the 5-hour limit used${resetsIn(m.fiveHour?.resetsAt, now)}`, caption: reset(m.fiveHour?.resetsAt) },
       { key: '7d', name: '7d', pct: m.sevenDay?.percentUsed ?? null, detail: `of the 7-day limit used${resetsIn(m.sevenDay?.resetsAt, now)}`, caption: reset(m.sevenDay?.resetsAt) },
     ]
