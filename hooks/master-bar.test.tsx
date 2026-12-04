@@ -137,6 +137,22 @@ test('the cache never reads more than its hour, and under a minute reads <1m', a
   await ui.unmount()
 })
 
+test('the cache shifts color as it cools', async ($, on) => {
+  const { clock } = world(on, usage({ promptCache: { isWarm: true, expiresAt: T0 + 20 * 60_000, ttl: '1h' } }))
+  await start($, 'desktop')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const cacheText = async () => (await ui.find({ type: 'Text', text: /cache warm|cache cold/ }))?.props.color
+  expect(await cacheText()).toBe('claude')
+  await clock.advance(6 * 60_000)
+  expect(await cacheText()).toBe('warning')
+  await clock.advance(10 * 60_000)
+  expect(await cacheText()).toBe('error')
+  expect(await ui.find({ type: 'Text', text: 'expiring soon' })).toBeDefined()
+  await clock.advance(5 * 60_000)
+  expect(await cacheText()).toBe('suggestion')
+  await ui.unmount()
+})
+
 test('each ring fills only its share', async () => {
   expect(ringSvg(0)).not.toContain('<path')
   expect(ringSvg(58)).toMatch(/A 8 8 0 1 1 /)

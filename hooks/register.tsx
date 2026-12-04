@@ -92,11 +92,19 @@ export function ringSvg(pct: number, title = '', label = ''): string {
     `</svg>`
 }
 
+/** How close the cache is to cooling: `fresh`, `cooling` under 15 minutes, `expiring` under 5. */
+export function cacheUrgency(leftMs: number): 'cold' | 'fresh' | 'cooling' | 'expiring' {
+  return leftMs <= 0 ? 'cold' : leftMs < 300_000 ? 'expiring' : leftMs < 900_000 ? 'cooling' : 'fresh'
+}
+const CACHE_HEX = { cold: '#79c0ff', fresh: '#f0883e', cooling: '#d29922', expiring: '#f85149' } as const
+const CACHE_TONE = { cold: 'suggestion', fresh: 'claude', cooling: 'warning', expiring: 'error' } as const
+const CACHE_CAPTION = { cold: 'next request re-caches', fresh: 'prompt cache', cooling: 'prompt cache cooling', expiring: 'expiring soon' } as const
+
 /** The cache's own ring: what is left of its lifetime, draining as it cools, a snowflake once cold. */
 export function cacheSvg(leftMs: number, ttlMs: number, title: string): string {
   const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;')
   const warm = leftMs > 0
-  const color = warm ? '#f0883e' : '#79c0ff'
+  const color = CACHE_HEX[cacheUrgency(leftMs)]
   return `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22"><title>${esc(title)}</title>` +
     `<circle cx="11" cy="11" r="6.6" fill="#161b22"/>` +
     `<circle cx="11" cy="11" r="8" fill="none" stroke="#80808040" stroke-width="2.5"/>` +
@@ -227,6 +235,7 @@ export const register: Register = (on, options) => {
     const now = await $.clock.now()
     const rw = await read($, rewrite)
     const cache = cacheLabel(m.cacheExpiresAt, now)
+    const urgency = cacheUrgency(m.cacheExpiresAt === null ? 0 : m.cacheExpiresAt - now)
 
     const reset = (iso: string | undefined) => (untilShort(iso, now) ? `resets ${untilShort(iso, now)}` : '')
     const rings: { key: string; name: string; pct: number | null; detail: string; caption: string }[] = [
@@ -286,8 +295,8 @@ export const register: Register = (on, options) => {
             height={34}
           />
           <Box flexDirection="column">
-            <Text size="footnote" color={cache.isWarm ? 'warning' : 'suggestion'}>{cache.text}</Text>
-            <Text size="caption" dimColor>prompt cache</Text>
+            <Text size="footnote" color={CACHE_TONE[urgency]}>{cache.text}</Text>
+            <Text size="caption" dimColor={urgency !== 'expiring'} color={urgency === 'expiring' ? 'error' : undefined}>{CACHE_CAPTION[urgency]}</Text>
           </Box>
         </Box>
         <Button key="master" label={busy ? 'Mastering…' : 'Master prompt'} variant="primary" onPress={() => master($, model)} />
