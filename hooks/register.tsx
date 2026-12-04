@@ -265,9 +265,12 @@ export const register: Register = (on, options) => {
               <Text color="inactive">{meter(r.pct ?? 0).off}</Text>
               <Text> </Text>
               <Text bold={r.pct !== null && r.pct >= 90} color={r.pct !== null && r.pct >= 90 ? 'error' : undefined}>{r.pct === null ? '–' : `${Math.round(r.pct)}%`}{r.pct !== null && r.pct >= 90 ? ' ⚠' : ''}</Text>
+              {r.key !== 'ctx' && r.caption && e.props.bodyColumns >= 110 ? <Text dimColor> ↻{r.caption.replace('resets ', '')}</Text> : null}
             </Text>
           ))}
+          <Text color="promptBorder">│</Text>
           <Text color={cache.isWarm ? 'warning' : 'inactive'}>{cache.isWarm ? '◆' : '◇'} {cache.text}</Text>
+          <Text color="promptBorder">│</Text>
           {busy ? <Progress key="busy" label="Rewriting your draft…" color="claude" /> : null}
           <Button key="master" label={busy ? 'Mastering…' : 'Master prompt'} variant="primary" hotkey="m" onPress={() => master($, model)} />
           {rw.status === 'done' ? <Text key="done" color="success">✓ <Text dimColor>{words(rw.original)}→{words(rw.rewritten)} words</Text></Text> : null}
