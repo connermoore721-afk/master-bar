@@ -85,7 +85,7 @@ test('rings, cache and button are drawn from Claude Code numbers, with no model 
     expect(await ui.find({ type: 'Button', key: 'undo' })).toBeUndefined()
     if (surface === 'desktop') {
       const svgs = await ui.findAll({ type: 'Svg' })
-      expect(svgs).toHaveLength(3)
+      expect(svgs).toHaveLength(4) // three rings and the cache's
       expect(String(svgs[1]?.props.alt)).toContain('of the 5-hour limit used, resets in 2h 0m')
     }
     await ui.unmount()

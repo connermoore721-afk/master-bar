@@ -55,6 +55,7 @@ function toMeters(context: SessionContextUsage | undefined, limits: readonly Ses
     fiveHour: pick('five_hour'),
     sevenDay: pick('seven_day'),
     cacheExpiresAt,
+    cacheTtlMs: cache?.ttl === '5m' ? 300_000 : CACHE_TTL_MS,
   }
 }
 
@@ -89,6 +90,18 @@ export function ringSvg(pct: number, title = '', label = ''): string {
     ringArc(pct, 'url(#g)') +
     (label ? `<text x="11" y="11" text-anchor="middle" dominant-baseline="central" font-family="system-ui,Segoe UI,sans-serif" font-size="6.2" font-weight="600" fill="#e6e6e6">${esc(label)}</text>` : '') +
     `</svg>`
+}
+
+/** The cache's own ring: what is left of its lifetime, draining as it cools, a snowflake once cold. */
+export function cacheSvg(leftMs: number, ttlMs: number, title: string): string {
+  const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+  const warm = leftMs > 0
+  const color = warm ? '#f0883e' : '#79c0ff'
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22"><title>${esc(title)}</title>` +
+    `<circle cx="11" cy="11" r="6.6" fill="#161b22"/>` +
+    `<circle cx="11" cy="11" r="8" fill="none" stroke="#80808040" stroke-width="2.5"/>` +
+    (warm ? ringArc((leftMs / ttlMs) * 100, color) : '') +
+    `<text x="11" y="11.4" text-anchor="middle" dominant-baseline="central" font-size="8">${warm ? '🔥' : '❄'}</text></svg>`
 }
 
 /** The used share as an arc from 12 o'clock, clockwise: a plain path, drawn the same everywhere. */
@@ -263,7 +276,20 @@ export const register: Register = (on, options) => {
             </Box>
           </Box>
         ))}
-        <Text size="footnote" color={cache.isWarm ? 'warning' : 'inactive'}>{cache.isWarm ? '● ' : '○ '}{cache.text}</Text>
+        <Box key="cache" flexDirection="row" gap={1} alignItems="center">
+          <Svg
+            source={cacheSvg(m.cacheExpiresAt === null ? 0 : m.cacheExpiresAt - now, m.cacheTtlMs ?? CACHE_TTL_MS,
+              cache.isWarm ? `Prompt cache warm: ${cache.text.replace('cache warm ', '')} left before it expires` : 'Prompt cache cold: the next request re-reads the conversation')}
+            alt={cache.isWarm ? 'Prompt cache warm' : 'Prompt cache cold'}
+            isInteractive
+            width={34}
+            height={34}
+          />
+          <Box flexDirection="column">
+            <Text size="footnote" color={cache.isWarm ? 'warning' : 'suggestion'}>{cache.text}</Text>
+            <Text size="caption" dimColor>prompt cache</Text>
+          </Box>
+        </Box>
         <Button key="master" label={busy ? 'Mastering…' : 'Master prompt'} variant="primary" onPress={() => master($, model)} />
         {rw.status === 'done' ? <Button key="undo" label="Undo" onPress={() => undo($)} /> : null}
       </Box>

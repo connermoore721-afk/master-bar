@@ -9,6 +9,8 @@ export type Meters = {
   sevenDay: Limit | null
   /** When the prompt cache expires, in clock ms; null when cold or unknown. */
   cacheExpiresAt: number | null
+  /** How long the cache lives after a request, in ms (1 hour or 5 minutes). */
+  cacheTtlMs?: number
 }
 
 export type Rewrite =
