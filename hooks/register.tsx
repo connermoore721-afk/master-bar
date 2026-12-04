@@ -89,6 +89,15 @@ export function ringArc(pct: number, color: string): string {
   return `<path d="M 11 3 A 8 8 0 ${f > 0.5 ? 1 : 0} 1 ${x} ${y}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round"/>`
 }
 
+/** `2h 10m`, `3d 4h`, `12m`: how long until `iso`; '' when past or unknown. */
+export function untilShort(iso: string | undefined, now: number): string {
+  if (!iso) return ''
+  const ms = Date.parse(iso) - now
+  if (!(ms > 0)) return ''
+  const d = Math.floor(ms / 86_400_000), h = Math.floor((ms % 86_400_000) / 3_600_000), m = Math.floor((ms % 3_600_000) / 60_000)
+  return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${Math.max(1, m)}m`
+}
+
 function resetsIn(iso: string | undefined, now: number): string {
   if (!iso) return ''
   const ms = Date.parse(iso) - now
@@ -190,10 +199,11 @@ export const register: Register = (on, options) => {
     const rw = await read($, rewrite)
     const cache = cacheLabel(m.cacheExpiresAt, now)
 
-    const rings: { key: string; name: string; pct: number | null; detail: string }[] = [
-      { key: 'ctx', name: 'context', pct: m.context, detail: 'of the context window used' },
-      { key: '5h', name: '5h', pct: m.fiveHour?.percentUsed ?? null, detail: `of the 5-hour limit used${resetsIn(m.fiveHour?.resetsAt, now)}` },
-      { key: '7d', name: '7d', pct: m.sevenDay?.percentUsed ?? null, detail: `of the 7-day limit used${resetsIn(m.sevenDay?.resetsAt, now)}` },
+    const reset = (iso: string | undefined) => (untilShort(iso, now) ? `resets ${untilShort(iso, now)}` : '')
+    const rings: { key: string; name: string; pct: number | null; detail: string; caption: string }[] = [
+      { key: 'ctx', name: 'context', pct: m.context, detail: 'of the context window used', caption: 'window' },
+      { key: '5h', name: '5h', pct: m.fiveHour?.percentUsed ?? null, detail: `of the 5-hour limit used${resetsIn(m.fiveHour?.resetsAt, now)}`, caption: reset(m.fiveHour?.resetsAt) },
+      { key: '7d', name: '7d', pct: m.sevenDay?.percentUsed ?? null, detail: `of the 7-day limit used${resetsIn(m.sevenDay?.resetsAt, now)}`, caption: reset(m.sevenDay?.resetsAt) },
     ]
 
     const busy = rw.status === 'busy'
@@ -228,8 +238,13 @@ export const register: Register = (on, options) => {
               width={34}
               height={34}
             />
-            <Text dimColor size="footnote">{r.name}</Text>
-            <Text size="footnote" tabular>{r.pct === null ? '–' : `${Math.round(r.pct)}%`}</Text>
+            <Box flexDirection="column">
+              <Text size="footnote">
+                <Text weight="semibold" tabular>{r.pct === null ? '–' : `${Math.round(r.pct)}%`}</Text>
+                <Text dimColor> {r.name}</Text>
+              </Text>
+              {r.caption ? <Text size="caption" dimColor tabular>{r.caption}</Text> : null}
+            </Box>
           </Box>
         ))}
         <Text size="footnote" color={cache.isWarm ? 'warning' : 'inactive'}>{cache.isWarm ? '● ' : '○ '}{cache.text}</Text>
