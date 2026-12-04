@@ -269,7 +269,12 @@ export const register: Register = (on, options) => {
             </Text>
           ))}
           <Text color="promptBorder">│</Text>
-          <Text color={cache.isWarm ? 'warning' : 'inactive'}>{cache.isWarm ? '◆' : '◇'} {cache.text}</Text>
+          <Text>
+            <Text color={CACHE_TONE[urgency]}>{cache.isWarm ? '◆' : '◇'} {cache.text}</Text>
+            {cache.isWarm ? <Text color={CACHE_TONE[urgency]}> {meter(((m.cacheExpiresAt ?? now) - now) / (m.cacheTtlMs ?? CACHE_TTL_MS) * 100).on}</Text> : null}
+            {cache.isWarm ? <Text color="inactive">{meter(((m.cacheExpiresAt ?? now) - now) / (m.cacheTtlMs ?? CACHE_TTL_MS) * 100).off}</Text> : null}
+            {urgency === 'expiring' ? <Text color="error" bold> expiring</Text> : null}
+          </Text>
           <Text color="promptBorder">│</Text>
           {busy ? <Progress key="busy" label="Rewriting your draft…" color="claude" /> : null}
           <Button key="master" label={busy ? 'Mastering…' : 'Master prompt'} variant="primary" hotkey="m" onPress={() => master($, model)} />
