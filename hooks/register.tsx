@@ -6,7 +6,10 @@ import type { Limit, Meters, Rewrite } from '../types'
 const EMPTY: Meters = { context: null, fiveHour: null, sevenDay: null, cacheExpiresAt: null }
 
 const meters = atom({ plugin: 'master-bar', key: 'meters' } as const, EMPTY)
-const minute = atom({ plugin: 'master-bar', key: 'minute' } as const, 0)
+const tick = atom({ plugin: 'master-bar', key: 'tick' } as const, 0)
+
+/** How often the bar re-reads Claude Code's figures and redraws its countdowns. */
+const TICK_MS = 15_000
 const rewrite = atom({ plugin: 'master-bar', key: 'rewrite' } as const, { status: 'idle' } as Rewrite)
 
 /** Fallback lifetime when the engine reports a warm cache but no expiry: the 1-hour cache. */
@@ -23,6 +26,11 @@ Turn the draft into a stronger, more ambitious prompt:
 
 Reply with the rewritten prompt only: no preamble, no quotes, no code fence around it, no commentary.`
 
+/** The figure Claude Code's own Context panel shows (/context's estimate), else the last response's fill. */
+export function contextPercent(context: SessionContextUsage | undefined): number | null {
+  return context?.breakdown?.percentage ?? context?.percent ?? null
+}
+
 function toMeters(context: SessionContextUsage | undefined, limits: readonly SessionRateLimit[], cache: SessionPromptCache | undefined, now: number): Meters {
   const pick = (kind: string): Limit | null => {
     const l = limits.find(x => x.kind === kind)
@@ -31,7 +39,7 @@ function toMeters(context: SessionContextUsage | undefined, limits: readonly Ses
   let cacheExpiresAt: number | null = null
   if (cache?.isWarm) cacheExpiresAt = cache.expiresAt ?? now + CACHE_TTL_MS
   return {
-    context: context?.percent ?? null,
+    context: contextPercent(context),
     fiveHour: pick('five_hour'),
     sevenDay: pick('seven_day'),
     cacheExpiresAt,
@@ -43,7 +51,8 @@ const same = (a: Meters, b: Meters) => JSON.stringify(a) === JSON.stringify(b)
 export function cacheLabel(expiresAt: number | null, now: number): { isWarm: boolean; text: string } {
   const left = expiresAt === null ? 0 : expiresAt - now
   if (left <= 0) return { isWarm: false, text: 'cache cold' }
-  return { isWarm: true, text: `cache warm ${Math.max(1, Math.ceil(left / 60_000))}m` }
+  if (left < 60_000) return { isWarm: true, text: 'cache warm <1m' }
+  return { isWarm: true, text: `cache warm ${Math.min(60, Math.floor(left / 60_000))}m` }
 }
 
 function tone(pct: number): 'success' | 'warning' | 'error' {
@@ -58,13 +67,20 @@ export function glyph(pct: number): string {
 
 export function ringSvg(pct: number, title = ''): string {
   const esc = title.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-  const r = 8, c = 2 * Math.PI * r
-  const fill = (Math.min(100, Math.max(0, pct)) / 100) * c
   return `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">` +
     (esc ? `<title>${esc}</title>` : '') +
-    `<circle cx="11" cy="11" r="${r}" fill="none" stroke="#8888" stroke-width="3"/>` +
-    `<circle cx="11" cy="11" r="${r}" fill="none" stroke="${HEX[tone(pct)]}" stroke-width="3" stroke-linecap="round" ` +
-    `stroke-dasharray="${fill.toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 11 11)"/></svg>`
+    `<circle cx="11" cy="11" r="8" fill="none" stroke="#80808060" stroke-width="3"/>` +
+    ringArc(pct, HEX[tone(pct)]) + `</svg>`
+}
+
+/** The used share as an arc from 12 o'clock, clockwise: a plain path, drawn the same everywhere. */
+export function ringArc(pct: number, color: string): string {
+  const f = Math.min(100, Math.max(0, pct)) / 100
+  if (f <= 0) return ''
+  if (f >= 1) return `<circle cx="11" cy="11" r="8" fill="none" stroke="${color}" stroke-width="3"/>`
+  const a = f * 2 * Math.PI
+  const x = (11 + 8 * Math.sin(a)).toFixed(2), y = (11 - 8 * Math.cos(a)).toFixed(2)
+  return `<path d="M 11 3 A 8 8 0 ${f > 0.5 ? 1 : 0} 1 ${x} ${y}" fill="none" stroke="${color}" stroke-width="3"/>`
 }
 
 function resetsIn(iso: string | undefined, now: number): string {
@@ -73,6 +89,13 @@ function resetsIn(iso: string | undefined, now: number): string {
   if (!(ms > 0)) return ''
   const h = Math.floor(ms / 3_600_000), m = Math.round((ms % 3_600_000) / 60_000)
   return h >= 24 ? `, resets in ${Math.floor(h / 24)}d ${h % 24}h` : `, resets in ${h}h ${m}m`
+}
+
+/** /context's local estimate (`summary`: counted on this machine, no request sent). */
+async function measureContext($: EngineInterface) {
+  const u = await $.session.usage({ breakdown: 'summary' })
+  const pct = contextPercent(u.context)
+  if (pct !== null && (await read($, meters)).context !== pct) await update($, meters, m => ({ ...m, context: pct }))
 }
 
 async function master($: EngineInterface, model: string) {
@@ -124,21 +147,24 @@ export const register: Register = (on, options) => {
     const refresh = async () => {
       const now = await $.clock.now()
       const u = await $.session.usage()
-      const m = toMeters(u.context, u.rateLimits, u.promptCache, now)
+      const m = { ...toMeters(u.context, u.rateLimits, u.promptCache, now), context: (await read($, meters)).context ?? contextPercent(u.context) }
       if (!same(await read($, meters), m)) await update($, meters, () => m)
-      const min = Math.floor(now / 60_000)
-      if ((await read($, minute)) !== min) await update($, minute, () => min)
+      const t = Math.floor(now / TICK_MS)
+      if ((await read($, tick)) !== t) await update($, tick, () => t)
     }
+    await measureContext($)
     await refresh()
     // Local reads only: no model calls. Keeps the cache countdown moving between turns.
-    $.clock.every(30_000, () => void refresh().catch(() => {}))
+    $.clock.every(TICK_MS, () => void refresh().catch(() => {}))
     return result
   })
 
   // Claude Code pushes its own figures after each turn and when a limit moves.
   on('session.measure', async ($, e, next) => {
-    const m = toMeters(e.context, e.rateLimits, e.promptCache, await $.clock.now())
-    if (!same(await read($, meters), m)) await update($, meters, () => m)
+    const prev = await read($, meters)
+    const m = { ...toMeters(e.context, e.rateLimits, e.promptCache, await $.clock.now()), context: prev.context ?? contextPercent(e.context) }
+    if (!same(prev, m)) await update($, meters, () => m)
+    if (e.changed.includes('context')) await measureContext($)
     return next(e)
   })
 
@@ -153,7 +179,8 @@ export const register: Register = (on, options) => {
     if (e.props.hasSurvey) return next(e)
 
     const m = await read($, meters)
-    const now = (await read($, minute)) * 60_000 || (await $.clock.now())
+    await read($, tick) // redraws the countdowns every tick
+    const now = await $.clock.now()
     const rw = await read($, rewrite)
     const cache = cacheLabel(m.cacheExpiresAt, now)
 
@@ -184,7 +211,7 @@ export const register: Register = (on, options) => {
 
     const { Box, Text, Button, Svg } = $.ui.resolve(e)
     return (
-      <Box flexDirection="row" gap={2} alignItems="center">
+      <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1} alignItems="center">
         {rings.map(r => (
           <Box key={r.key} flexDirection="row" gap={1} alignItems="center">
             <Svg

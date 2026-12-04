@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On, SessionUsage } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
+import { ringSvg } from './register'
 
 const T0 = 1_800_000_000_000
 
@@ -34,13 +35,13 @@ function usage(over: Partial<SessionUsage> = {}): SessionUsage {
 }
 
 /** Stands in for the engine: Claude Code's figures, a prompt box, and a model that counts its calls. */
-function world(on: On, u: SessionUsage, reply = 'MASTERED PROMPT', whileThinking?: () => void) {
+function world(on: On, u: SessionUsage | ((args: { breakdown?: string }) => SessionUsage), reply = 'MASTERED PROMPT', whileThinking?: () => void) {
   const clock = mock.clock(on, { now: T0 })
   const box = { text: '', cursor: 0 }
   const calls: { system?: string; prompt: string; model: string }[] = []
   on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
   on('session.measure', (_, e) => ({ changed: e.changed }) as never)
-  on('session.usage', () => ({ value: u }))
+  on('session.usage', (_, e) => ({ value: typeof u === 'function' ? u(e as { breakdown?: string }) : u }) as never)
   on('prompt.read', () => ({ value: { ...box } }))
   on('prompt.fill', (_, e) => {
     box.text = e.text
@@ -104,6 +105,45 @@ test('the cache counts down and goes cold an hour after the last request', async
   await ui.unmount()
 })
 
+test('context matches the Context panel (the /context estimate), measured locally', async ($, on) => {
+  const asked: { breakdown?: string }[] = []
+  const u = usage({ context: { window: 1_000_000, tokens: 70_000, percent: 7 } })
+  const { calls } = world(on, args => {
+    asked.push(args)
+    return args.breakdown === 'summary' ? { ...u, context: { ...u.context, breakdown: { percentage: 17 } as never } } : u
+  })
+  await start($, 'desktop')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const all = (await ui.findAll({ type: 'Text' })).map(t => t.text).join(' | ')
+  expect(all).toContain('17%')
+  expect(all).not.toMatch(/(^|[^0-9])7%/)
+  expect(asked.some(a => a.breakdown === 'summary')).toBe(true)
+  expect(asked.some(a => a.breakdown === 'full')).toBe(false)
+  expect(calls).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('the cache never reads more than its hour, and under a minute reads <1m', async ($, on) => {
+  // The last request went out at T0; 30 seconds later the old rounding read 61m.
+  const { clock } = world(on, usage({ promptCache: { isWarm: true, expiresAt: T0 + 60 * 60_000, ttl: '1h' } }))
+  await clock.advance(30_000)
+  await start($, 'desktop')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /cache/ }))?.text).toContain('cache warm 59m')
+  await clock.advance(59 * 60_000)
+  expect((await ui.find({ type: 'Text', text: /cache/ }))?.text).toContain('cache warm <1m')
+  await clock.advance(31_000)
+  expect((await ui.find({ type: 'Text', text: /cache/ }))?.text).toContain('cache cold')
+  await ui.unmount()
+})
+
+test('each ring fills only its share', async () => {
+  expect(ringSvg(0)).not.toContain('<path')
+  expect(ringSvg(58)).toMatch(/A 8 8 0 1 1 /)
+  expect(ringSvg(25)).toMatch(/A 8 8 0 0 1 19\.00 11\.00/)
+  expect(ringSvg(58)).not.toContain('dasharray')
+})
+
 test('cold before the first response, and no limits off a subscription', async ($, on) => {
   world(on, usage({ promptCache: undefined, rateLimits: [], context: { window: 200_000 } }))
   await start($, 'desktop')
@@ -115,9 +155,14 @@ test('cold before the first response, and no limits off a subscription', async (
 })
 
 test('session.measure pushes new figures into the bar', async ($, on) => {
-  world(on, usage())
+  let estimate = 42
+  world(on, args => {
+    const u = usage()
+    return args.breakdown === 'summary' ? { ...u, context: { ...u.context, breakdown: { percentage: estimate } as never } } : u
+  })
   await start($, 'terminal')
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  estimate = 90
   await $.session.measure({
     context: { window: 200_000, tokens: 180_000, percent: 90 },
     rateLimits: [{ kind: 'five_hour', percentUsed: 70 }, { kind: 'seven_day', percentUsed: 92 }],

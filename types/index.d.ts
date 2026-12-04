@@ -18,8 +18,8 @@ declare module 'claude-code' {
   interface PluginState {
     'master-bar': {
       meters: Meters
-      /** The clock, in whole minutes, so the cache countdown redraws once a minute. */
-      minute: number
+      /** The clock in 15-second ticks, so the countdowns redraw as they move. */
+      tick: number
       rewrite: Rewrite
     }
   }
