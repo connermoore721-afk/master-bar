@@ -283,6 +283,7 @@ export const register: Register = (on, options) => {
           <Button key="master" label={busy ? 'Mastering…' : 'Master prompt'} variant="primary" hotkey="m" onPress={() => master($, model)} />
           {rw.status === 'done' ? <Text key="done" color="success">✓ <Text dimColor>{words(rw.original)}→{words(rw.rewritten)} words</Text></Text> : null}
           {rw.status === 'done' ? <Button key="undo" label="↶ Undo" hotkey="u" onPress={() => undo($)} /> : null}
+          {compact || busy ? null : <Text key="hint" color="inactive">ctrl+x tab, then {rw.status === 'done' ? 'm / u' : 'm'}</Text>}
         </Box>
       )
     }

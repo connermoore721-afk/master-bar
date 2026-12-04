@@ -1,46 +1,51 @@
 # master-bar
 
-A Claude Code mod that adds one bar above the prompt box:
+A Claude Code mod that adds one bar above the prompt box.
 
+Desktop app:
 ```
-◑ context 42%   ◕ 5h 64%   ● 7d 91%   ◆ cache warm 37m   [ Master prompt ]
+(17) 17% context    (58) 58% 5h        (91) 91% 7d ⚠  │  (🔥) cache warm 41m       ✨ Master prompt opus
+     34k / 200k          resets 2h 10m       resets 3d 0h        prompt cache
+```
+Terminal:
+```
+context ▰▱▱▱▱ 17%  5h ▰▰▰▱▱ 58% ↻2h 10m  7d ▰▰▰▰▰ 91% ⚠ ↻3d 0h │ ◆ cache warm 41m ▰▰▰▱▱ │ [ Master prompt ] ctrl+x tab, then m
 ```
 
-- **Rings** for how full the context window is and how much of the 5-hour and 7-day
-  usage limits is used. Green under 60%, amber from 60%, red from 85%. In the Desktop
-  app they are drawn as real ring charts; hover one for when the window resets.
-- **Prompt cache**: `cache warm Nm` with the minutes until it expires, or `cache cold`.
-  The countdown comes from Claude Code's own cache expiry (one hour after the last
-  request on the 1-hour cache) and ticks down between turns.
-- **Master prompt**: rewrites the draft in your prompt box into a stronger, more
-  ambitious prompt and puts it back in the box for you to read before sending.
-  **Undo** puts your original draft back. If you edit the draft while it is being
-  rewritten, your edit wins and nothing is overwritten.
+- **Rings** for how full the context window is (the same figure as Claude Code's Context
+  panel, with tokens used out of the window) and how much of the 5-hour and 7-day usage
+  limits is used, with when each resets. Green, then amber from 60%, red from 85%; at 90%
+  a limit turns red with a ⚠ and a halo. Rings sweep in when a value changes; hover one
+  for the full story. The terminal draws a five-cell meter instead.
+- **Prompt cache**: `cache warm Nm` with the minutes until it expires (never more than its
+  hour), or `cache cold`. Its ring drains as the time runs out and shifts orange → amber
+  (under 15 min) → red "expiring soon" (under 5 min) → blue snowflake when cold.
+- **✨ Master prompt**: rewrites the draft in your prompt box into a stronger, more
+  ambitious prompt and puts it back in the box for you to read before sending. A spinner
+  shows while it works; afterwards **↶ Undo** (with how the word count changed) puts your
+  draft back, and the button becomes **Again**. If you edit the draft while it is being
+  rewritten, your edit wins.
+- Narrow windows get a compact layout that keeps every number.
 
 The bar only reads Claude Code's own numbers (`session.measure` and
-`$.session.usage()`, both free, local reads). It never calls the model. Only a press
-of Master prompt does, with one call.
+`$.session.usage()`, local reads; the context figure is /context's local estimate). It
+never calls the model. Only a press of Master prompt does, with one call.
 
 ## Install
 
-Unzip `master-bar.plugin` into a folder you keep, for example `~/claude-mods/master-bar`
-(it is a zip file; rename it to `.zip` if your unzipper wants that). Then, in a
-terminal Claude Code session:
+**Desktop app:** click **+** next to the prompt box → **Plugins** → **Add marketplace**,
+enter `connermoore721-afk/master-bar`, then **Add plugin** next to master-bar. Start a new
+local session in the Code tab.
 
+**Terminal:**
 ```
-/plugin marketplace add ~/claude-mods/master-bar
-/plugin install master-bar@master-bar
+/plugin install master-bar --marketplace connermoore721-afk/master-bar
 ```
+Pick the **user** scope so it loads in every session. A private repository installs only
+on a machine whose git is signed in to GitHub.
 
-Pick the **user** scope so it loads in every session. Or from a shell:
-
-```
-claude plugin marketplace add ~/claude-mods/master-bar
-claude plugin install master-bar@master-bar
-```
-
-**Desktop app:** a mod installed at the user scope from the terminal also loads in the
-Desktop app's Code tab. Start a new session there after installing.
+**Updating:** `/plugin` → Marketplaces → master-bar → Update (or `claude plugin update
+master-bar@master-bar`), then start a new session.
 
 ## Use
 

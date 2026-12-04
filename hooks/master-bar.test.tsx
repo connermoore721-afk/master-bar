@@ -187,6 +187,14 @@ test('a narrow window keeps every number and drops the extras', async ($, on) =>
   }
 })
 
+test('the terminal says how to reach the buttons from the keyboard', async ($, on) => {
+  world(on, usage())
+  await start($, 'terminal')
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /ctrl\+x tab/ }))?.text).toBe('ctrl+x tab, then m')
+  await ui.unmount()
+})
+
 test('each ring fills only its share', async () => {
   expect(ringSvg(0)).not.toContain('<path')
   expect(ringSvg(58)).toMatch(/A 8 8 0 1 1 /)
