@@ -207,6 +207,7 @@ test('Master prompt rewrites the draft into the box, once per press, and Undo re
     expect(calls[0]?.system).toContain('stronger, more ambitious prompt')
     expect(box.text).toBe('MASTERED PROMPT')
     expect(await ui.find({ type: 'Button', key: 'undo' })).toBeDefined()
+    expect((await ui.find({ type: 'Text', text: /4→2 words/ }))).toBeDefined()
     await ui.press({ key: 'undo' })
     expect(box.text).toBe('fix the login bug')
     expect(await ui.find({ type: 'Button', key: 'undo' })).toBeUndefined()

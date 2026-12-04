@@ -149,6 +149,8 @@ async function measureContext($: EngineInterface) {
     await update($, meters, m => ({ ...m, context: pct, contextTokens: tokens }))
 }
 
+export const words = (t: string) => (t.trim() ? t.trim().split(/\s+/).length : 0)
+
 async function master($: EngineInterface, model: string) {
   if ((await read($, rewrite)).status === 'busy') return
   const draft = (await $.prompt.read()).text
@@ -259,7 +261,8 @@ export const register: Register = (on, options) => {
           <Text color={cache.isWarm ? 'warning' : 'inactive'}>{cache.isWarm ? '◆' : '◇'} {cache.text}</Text>
           {busy ? <Progress key="busy" label="Rewriting your draft…" color="claude" /> : null}
           <Button key="master" label={busy ? 'Mastering…' : 'Master prompt'} variant="primary" hotkey="m" onPress={() => master($, model)} />
-          {rw.status === 'done' ? <Button key="undo" label="Undo" hotkey="u" onPress={() => undo($)} /> : null}
+          {rw.status === 'done' ? <Text key="done" color="success">✓ <Text dimColor>{words(rw.original)}→{words(rw.rewritten)} words</Text></Text> : null}
+          {rw.status === 'done' ? <Button key="undo" label="↶ Undo" hotkey="u" onPress={() => undo($)} /> : null}
         </Box>
       )
     }
@@ -303,10 +306,14 @@ export const register: Register = (on, options) => {
         </Box>
         <Box key="spacer" flexGrow={1} />
         {busy ? <Progress key="busy" label="Rewriting your draft…" color="claude" /> : null}
-        <Button key="master" label={busy ? 'Mastering…' : 'Master prompt'} variant="primary" onPress={() => master($, model)}>
-          ✨ {busy ? 'Mastering…' : 'Master prompt'}
+        {rw.status === 'done' ? (
+          <Button key="undo" label="Undo" onPress={() => undo($)}>
+            ↶ Undo <Text dimColor tabular>{words(rw.original)}→{words(rw.rewritten)} words</Text>
+          </Button>
+        ) : null}
+        <Button key="master" label={busy ? 'Mastering…' : rw.status === 'done' ? 'Again' : 'Master prompt'} variant="primary" onPress={() => master($, model)}>
+          ✨ {busy ? 'Mastering…' : rw.status === 'done' ? 'Again' : 'Master prompt'}
         </Button>
-        {rw.status === 'done' ? <Button key="undo" label="Undo" onPress={() => undo($)} /> : null}
       </Box>
     )
   })
