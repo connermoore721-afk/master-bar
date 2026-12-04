@@ -249,9 +249,9 @@ export const register: Register = (on, options) => {
 
     const reset = (iso: string | undefined) => (untilShort(iso, now) ? `resets ${untilShort(iso, now)}` : '')
     const rings: { key: string; name: string; pct: number | null; detail: string; caption: string }[] = [
-      { key: 'ctx', name: 'context', pct: m.context, detail: 'of the context window used', caption: m.contextTokens ? `${kTokens(m.contextTokens.used)} / ${kTokens(m.contextTokens.of)}` : '' },
-      { key: '5h', name: '5h', pct: m.fiveHour?.percentUsed ?? null, detail: `of the 5-hour limit used${resetsIn(m.fiveHour?.resetsAt, now)}`, caption: reset(m.fiveHour?.resetsAt) },
-      { key: '7d', name: '7d', pct: m.sevenDay?.percentUsed ?? null, detail: `of the 7-day limit used${resetsIn(m.sevenDay?.resetsAt, now)}`, caption: reset(m.sevenDay?.resetsAt) },
+      { key: 'ctx', name: 'context', pct: m.context, detail: `of the context window used${m.contextTokens ? ` (${m.contextTokens.used.toLocaleString('en-US')} of ${m.contextTokens.of.toLocaleString('en-US')} tokens, as /context counts them)` : ''}`, caption: m.contextTokens ? `${kTokens(m.contextTokens.used)} / ${kTokens(m.contextTokens.of)}` : '' },
+      { key: '5h', name: '5h', pct: m.fiveHour?.percentUsed ?? null, detail: `of your 5-hour usage limit used${resetsIn(m.fiveHour?.resetsAt, now)}`, caption: reset(m.fiveHour?.resetsAt) },
+      { key: '7d', name: '7d', pct: m.sevenDay?.percentUsed ?? null, detail: `of your weekly (7-day) usage limit used${resetsIn(m.sevenDay?.resetsAt, now)}`, caption: reset(m.sevenDay?.resetsAt) },
     ]
 
     const busy = rw.status === 'busy'
@@ -303,10 +303,10 @@ export const register: Register = (on, options) => {
             <Box flexDirection="column">
               <Text size="footnote">
                 <Text weight="semibold" tabular color={r.pct !== null && r.pct >= 90 ? 'error' : undefined}>{r.pct === null ? '–' : `${Math.round(r.pct)}%`}</Text>
-                <Text dimColor> {r.name}</Text>
+                <Text dimColor hover={{ dimColor: false }}> {r.name}</Text>
                 {r.pct !== null && r.pct >= 90 ? <Text color="error"> ⚠</Text> : null}
               </Text>
-              {r.caption && !compact ? <Text size="caption" dimColor tabular>{r.caption}</Text> : null}
+              {r.caption && !compact ? <Text size="caption" dimColor tabular hover={{ dimColor: false }}>{r.caption}</Text> : null}
             </Box>
           </Box>
         ))}
