@@ -300,8 +300,10 @@ export const register: Register = (on, options) => {
             <Text size="caption" dimColor={urgency !== 'expiring'} color={urgency === 'expiring' ? 'error' : undefined}>{CACHE_CAPTION[urgency]}</Text>
           </Box>
         </Box>
-        <Text key="div2" color="promptBorder">│</Text>
-        <Button key="master" label={busy ? 'Mastering…' : 'Master prompt'} variant="primary" onPress={() => master($, model)} />
+        <Box key="spacer" flexGrow={1} />
+        <Button key="master" label={busy ? 'Mastering…' : 'Master prompt'} variant="primary" onPress={() => master($, model)}>
+          ✨ {busy ? 'Mastering…' : 'Master prompt'}
+        </Button>
         {rw.status === 'done' ? <Button key="undo" label="Undo" onPress={() => undo($)} /> : null}
       </Box>
     )
