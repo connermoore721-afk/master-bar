@@ -285,6 +285,7 @@ export const register: Register = (on, options) => {
             </Box>
           </Box>
         ))}
+        <Text key="div1" color="promptBorder">│</Text>
         <Box key="cache" flexDirection="row" gap={1} alignItems="center">
           <Svg
             source={cacheSvg(m.cacheExpiresAt === null ? 0 : m.cacheExpiresAt - now, m.cacheTtlMs ?? CACHE_TTL_MS,
@@ -299,6 +300,7 @@ export const register: Register = (on, options) => {
             <Text size="caption" dimColor={urgency !== 'expiring'} color={urgency === 'expiring' ? 'error' : undefined}>{CACHE_CAPTION[urgency]}</Text>
           </Box>
         </Box>
+        <Text key="div2" color="promptBorder">│</Text>
         <Button key="master" label={busy ? 'Mastering…' : 'Master prompt'} variant="primary" onPress={() => master($, model)} />
         {rw.status === 'done' ? <Button key="undo" label="Undo" onPress={() => undo($)} /> : null}
       </Box>
