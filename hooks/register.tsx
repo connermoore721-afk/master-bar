@@ -246,7 +246,7 @@ export const register: Register = (on, options) => {
 
     const busy = rw.status === 'busy'
     if (e.surface === 'terminal') {
-      const { Box, Text, Button } = $.ui.resolve(e)
+      const { Box, Text, Button, Progress } = $.ui.resolve(e)
       return (
         <Box flexDirection="row" gap={2}>
           {rings.map(r => (
@@ -257,13 +257,14 @@ export const register: Register = (on, options) => {
             </Text>
           ))}
           <Text color={cache.isWarm ? 'warning' : 'inactive'}>{cache.isWarm ? '◆' : '◇'} {cache.text}</Text>
+          {busy ? <Progress key="busy" label="Rewriting your draft…" color="claude" /> : null}
           <Button key="master" label={busy ? 'Mastering…' : 'Master prompt'} variant="primary" hotkey="m" onPress={() => master($, model)} />
           {rw.status === 'done' ? <Button key="undo" label="Undo" hotkey="u" onPress={() => undo($)} /> : null}
         </Box>
       )
     }
 
-    const { Box, Text, Button, Svg } = $.ui.resolve(e)
+    const { Box, Text, Button, Svg, Progress } = $.ui.resolve(e)
     return (
       <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1} alignItems="center"
         borderStyle="round" borderColor="promptBorder" paddingX={2} paddingY={1}>
@@ -301,6 +302,7 @@ export const register: Register = (on, options) => {
           </Box>
         </Box>
         <Box key="spacer" flexGrow={1} />
+        {busy ? <Progress key="busy" label="Rewriting your draft…" color="claude" /> : null}
         <Button key="master" label={busy ? 'Mastering…' : 'Master prompt'} variant="primary" onPress={() => master($, model)}>
           ✨ {busy ? 'Mastering…' : 'Master prompt'}
         </Button>

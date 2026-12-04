@@ -35,7 +35,7 @@ function usage(over: Partial<SessionUsage> = {}): SessionUsage {
 }
 
 /** Stands in for the engine: Claude Code's figures, a prompt box, and a model that counts its calls. */
-function world(on: On, u: SessionUsage | ((args: { breakdown?: string }) => SessionUsage), reply = 'MASTERED PROMPT', whileThinking?: () => void) {
+function world(on: On, u: SessionUsage | ((args: { breakdown?: string }) => SessionUsage), reply = 'MASTERED PROMPT', whileThinking?: () => void, gate?: { promise: Promise<void> }) {
   const clock = mock.clock(on, { now: T0 })
   const box = { text: '', cursor: 0 }
   const calls: { system?: string; prompt: string; model: string }[] = []
@@ -48,9 +48,10 @@ function world(on: On, u: SessionUsage | ((args: { breakdown?: string }) => Sess
     box.cursor = e.text.length
     return { isFilled: true, text: box.text, cursor: box.cursor }
   })
-  on('model.complete', (_, e) => {
+  on('model.complete', async (_, e) => {
     calls.push({ system: e.system, prompt: e.prompt, model: e.model })
     whileThinking?.()
+    await gate?.promise
     return {
       value: {
         isAnswered: true,
@@ -210,6 +211,29 @@ test('Master prompt rewrites the draft into the box, once per press, and Undo re
     expect(box.text).toBe('fix the login bug')
     expect(await ui.find({ type: 'Button', key: 'undo' })).toBeUndefined()
     expect(calls).toHaveLength(1)
+    await ui.unmount()
+  }
+})
+
+test('a spinner shows while the draft is being rewritten', async ($, on) => {
+  let release = () => {}
+  const gate = { promise: Promise.resolve() }
+  const { box, clock } = world(on, usage(), 'MASTERED PROMPT', undefined, gate)
+  for (const surface of SURFACES) {
+    gate.promise = new Promise<void>(r => (release = r))
+    await start($, surface)
+    box.text = 'add dark mode'
+    const ui = await $.ui.mount({ ...BAND, surface })
+    const pressed = ui.press({ key: 'master' })
+    await clock.settle()
+    // A surface that does not draw Progress gets its label as text instead.
+    const spinner = async () => (await ui.find({ type: 'Progress' })) ?? (await ui.find({ type: 'Text', text: /Rewriting your draft/ }))
+    expect(await spinner()).toBeDefined()
+    expect((await ui.find({ type: 'Button', key: 'master' }))?.props.label).toBe('Mastering…')
+    release()
+    await pressed
+    expect(await spinner()).toBeUndefined()
+    expect(box.text).toBe('MASTERED PROMPT')
     await ui.unmount()
   }
 })
