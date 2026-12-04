@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On, SessionUsage } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
-import { ringSvg } from './register'
+import { meter, ringSvg } from './register'
 
 const T0 = 1_800_000_000_000
 
@@ -164,6 +164,12 @@ test('a limit at 90% or more is flagged', async ($, on) => {
   }
   expect(ringSvg(91)).toContain('stroke-opacity')
   expect(ringSvg(58)).not.toContain('stroke-opacity')
+})
+
+test('the terminal draws a five-cell meter', () => {
+  expect(meter(0)).toEqual({ on: '', off: '▱▱▱▱▱' })
+  expect(meter(58)).toEqual({ on: '▰▰▰', off: '▱▱' })
+  expect(meter(100)).toEqual({ on: '▰▰▰▰▰', off: '' })
 })
 
 test('each ring fills only its share', async () => {

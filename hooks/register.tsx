@@ -80,6 +80,12 @@ export function glyph(pct: number): string {
   return ['○', '◔', '◑', '◕', '●'][Math.min(4, Math.max(0, Math.round(pct / 25)))] ?? '●'
 }
 
+/** A five-cell meter for the terminal: filled cells and empty ones. */
+export function meter(pct: number, cells = 5): { on: string; off: string } {
+  const n = Math.min(cells, Math.max(0, Math.round((pct / 100) * cells)))
+  return { on: '▰'.repeat(n), off: '▱'.repeat(cells - n) }
+}
+
 export function ringSvg(pct: number, title = '', label = ''): string {
   const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;')
   return `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">` +
@@ -254,8 +260,10 @@ export const register: Register = (on, options) => {
         <Box flexDirection="row" gap={2}>
           {rings.map(r => (
             <Text key={r.key}>
-              <Text color={r.pct === null ? 'inactive' : tone(r.pct)}>{r.pct === null ? '○' : glyph(r.pct)}</Text>
-              <Text dimColor> {r.name} </Text>
+              <Text dimColor>{r.name} </Text>
+              <Text color={r.pct === null ? 'inactive' : tone(r.pct)}>{meter(r.pct ?? 0).on}</Text>
+              <Text color="inactive">{meter(r.pct ?? 0).off}</Text>
+              <Text> </Text>
               <Text bold={r.pct !== null && r.pct >= 90} color={r.pct !== null && r.pct >= 90 ? 'error' : undefined}>{r.pct === null ? '–' : `${Math.round(r.pct)}%`}{r.pct !== null && r.pct >= 90 ? ' ⚠' : ''}</Text>
             </Text>
           ))}
