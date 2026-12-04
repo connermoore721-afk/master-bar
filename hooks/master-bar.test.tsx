@@ -304,6 +304,7 @@ test('the model option picks the model', { options: { model: 'sonnet' } }, async
   await start($, 'desktop')
   box.text = 'write a README'
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: 'sonnet' })).toBeDefined() // the button names its model
   await ui.press({ key: 'master' })
   expect(calls[0]?.model).toBe('sonnet')
   await ui.unmount()

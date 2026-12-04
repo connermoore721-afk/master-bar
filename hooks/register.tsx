@@ -333,7 +333,7 @@ export const register: Register = (on, options) => {
           </Button>
         ) : null}
         <Button key="master" label={busy ? 'Mastering…' : rw.status === 'done' ? 'Again' : 'Master prompt'} variant="primary" onPress={() => master($, model)}>
-          ✨ {busy ? 'Mastering…' : rw.status === 'done' ? 'Again' : 'Master prompt'}
+          ✨ {busy ? 'Mastering…' : rw.status === 'done' ? 'Again' : 'Master prompt'}{compact || rw.status === 'done' ? '' : ' '}{compact || rw.status === 'done' ? null : <Text size="caption" dimColor>{model}</Text>}
         </Button>
       </Box>
     )
