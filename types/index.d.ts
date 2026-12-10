@@ -13,16 +13,27 @@ export type Meters = {
   cacheTtlMs?: number
 }
 
+/**
+ * The Master prompt flow.
+ * - `busy`: the model is rewriting `draft`.
+ * - `done`: the rewrite is in the prompt box (the terminal); Undo puts `original` back.
+ * - `compose`: the bar's own field takes the draft, where the box cannot be read (the Desktop app).
+ * - `review`: the rewrite waits in the bar to be sent, edited or copied.
+ * - `edit`: the rewrite is open in the bar's field for changes before sending.
+ */
 export type Rewrite =
   | { status: 'idle' }
-  | { status: 'busy' }
+  | { status: 'busy'; draft?: string }
   | { status: 'done'; original: string; rewritten: string }
+  | { status: 'compose'; draft: string }
+  | { status: 'review'; original: string; rewritten: string }
+  | { status: 'edit'; original: string; rewritten: string }
 
 declare module 'claude-code' {
   interface PluginState {
     'master-bar': {
       meters: Meters
-      /** The clock in 15-second ticks, so the countdowns redraw as they move. */
+      /** The clock in ticks of a few seconds, so the countdowns redraw as they move. */
       tick: number
       rewrite: Rewrite
     }

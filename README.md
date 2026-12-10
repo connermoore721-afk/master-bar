@@ -20,12 +20,21 @@ context ▰▱▱▱▱ 17%  5h ▰▰▰▱▱ 58% ↻2h 10m  7d ▰▰▰▰�
 - **Prompt cache**: `cache warm Nm` with the minutes until it expires (never more than its
   hour), or `cache cold`. Its ring drains as the time runs out and shifts orange → amber
   (under 15 min) → red "expiring soon" (under 5 min) → blue snowflake when cold.
-- **✨ Master prompt**: rewrites the draft in your prompt box into a stronger, more
-  ambitious prompt and puts it back in the box for you to read before sending. A spinner
-  shows while it works; afterwards **↶ Undo** (with how the word count changed) puts your
-  draft back, and the button becomes **Again**. If you edit the draft while it is being
-  rewritten, your edit wins.
+- **✨ Master prompt**: rewrites your draft into a stronger, more ambitious prompt for you to
+  read before anything is sent.
+  - **Terminal:** press it with a draft in the prompt box; the rewrite replaces the draft in
+    the box. **↶ Undo** puts your draft back, and the button becomes **Again**.
+  - **Desktop app:** the app draws its own prompt box, which no plugin can read or fill, so
+    the button opens a field in the bar: type or paste your draft, press **✨ Master it**, and
+    the rewrite appears in the bar with **➤ Send** (sends it as your prompt), **✎ Edit**,
+    **⧉ Copy** and **✕ Discard**.
+  - **`/master <your draft>`** does the same from any surface; the rewrite waits in the bar.
+  - A spinner shows while it works. A failed rewrite says why and keeps your draft.
 - Narrow windows get a compact layout that keeps every number.
+
+Usage updates after every API response (not only at the end of a turn) and is re-read every
+5 seconds. The 5-hour and 7-day figures come from the API's replies, so they move when Claude
+Code makes a request; nothing can see them sooner without spending usage.
 
 The bar only reads Claude Code's own numbers (`session.measure` and
 `$.session.usage()`, local reads; the context figure is /context's local estimate). It

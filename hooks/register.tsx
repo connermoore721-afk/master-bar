@@ -9,7 +9,7 @@ const meters = atom({ plugin: 'master-bar', key: 'meters' } as const, EMPTY)
 const tick = atom({ plugin: 'master-bar', key: 'tick' } as const, 0)
 
 /** How often the bar re-reads Claude Code's figures and redraws its countdowns. */
-const TICK_MS = 15_000
+const TICK_MS = 5_000
 const rewrite = atom({ plugin: 'master-bar', key: 'rewrite' } as const, { status: 'idle' } as Rewrite)
 
 /** Fallback lifetime when the engine reports a warm cache but no expiry: the 1-hour cache. */
@@ -159,45 +159,117 @@ async function measureContext($: EngineInterface) {
 
 export const words = (t: string) => (t.trim() ? t.trim().split(/\s+/).length : 0)
 
-async function master($: EngineInterface, model: string) {
-  if ((await read($, rewrite)).status === 'busy') return
+/** Re-reads Claude Code's figures (a free, local read) and moves the tick. */
+async function refresh($: EngineInterface) {
+  const now = await $.clock.now()
+  const u = await $.session.usage()
+  const prev = await read($, meters)
+  const m = { ...toMeters(u.context, u.rateLimits, u.promptCache, now), context: prev.context ?? contextPercent(u.context), contextTokens: prev.contextTokens ?? contextTokens(u.context) }
+  if (!same(prev, m)) await update($, meters, () => m)
+  const t = Math.floor(now / TICK_MS)
+  if ((await read($, tick)) !== t) await update($, tick, () => t)
+}
+
+const IDLE: Rewrite = { status: 'idle' }
+const setRewrite = ($: EngineInterface, value: Rewrite) => update($, rewrite, () => value)
+
+/** One model call: the draft rewritten, or why not. The only place the mod calls the model. */
+async function rewriteDraft($: EngineInterface, model: string, draft: string): Promise<{ text: string } | { error: string }> {
+  try {
+    const r = await $.model.complete({ model, system: MASTER_SYSTEM, prompt: draft, maxTokens: 4096, timeoutMs: 120_000 })
+    if (!r.isAnswered) return { error: r.reason === 'api-error' ? `the API answered ${r.status ?? 'an error'}` : r.reason }
+    return r.text.trim() ? { text: r.text.trim() } : { error: 'the model sent back an empty reply' }
+  } catch (err) {
+    return { error: String(err) }
+  }
+}
+
+/**
+ * Rewrites `draft`, then puts the rewrite in the prompt box where the box takes it (the terminal),
+ * else keeps it in the bar for review (the Desktop app, whose own prompt box no plugin can reach).
+ * Runs on a timer, so it outlives the press or command that started it.
+ */
+function startRewrite($: EngineInterface, model: string, draft: string, fromBox: boolean) {
+  $.clock.after(0, () => void (async () => {
+    const result = await rewriteDraft($, model, draft)
+    if ('error' in result) {
+      $.ui.toast(`Master prompt failed: ${result.error}. Your draft is unchanged.`)
+      await setRewrite($, fromBox ? IDLE : { status: 'compose', draft })
+      return
+    }
+    if (fromBox) {
+      if ((await $.prompt.read()).text !== draft) {
+        $.ui.toast('Master prompt: you edited the draft while it was rewriting, so it is kept in the bar instead of replacing yours.')
+        await setRewrite($, { status: 'review', original: draft, rewritten: result.text })
+        return
+      }
+      const filled = await $.prompt.fill({ text: result.text, mode: 'replace' })
+      if (filled.isFilled) {
+        await setRewrite($, { status: 'done', original: draft, rewritten: result.text })
+        return
+      }
+    }
+    await setRewrite($, { status: 'review', original: draft, rewritten: result.text })
+  })().catch(async err => {
+    $.ui.toast(`Master prompt failed: ${String(err)}`)
+    await setRewrite($, IDLE)
+  }))
+}
+
+/**
+ * The ✨ button. With a draft in the prompt box (the terminal), rewrites it in place.
+ * Where the box reads empty: the Desktop app draws its own prompt box, which plugins cannot read,
+ * so the bar opens its own field for the draft; the terminal's box is truly empty, so it says so.
+ */
+async function master($: EngineInterface, model: string, surface: string) {
+  const rw = await read($, rewrite)
+  if (rw.status === 'busy') return
+  if (rw.status === 'compose') return
+  if (rw.status === 'review' || rw.status === 'done') {
+    await setRewrite($, { status: 'busy', draft: rw.original })
+    startRewrite($, model, rw.original, false)
+    return
+  }
   const draft = (await $.prompt.read()).text
-  if (!draft.trim()) {
+  if (draft.trim()) {
+    await setRewrite($, { status: 'busy', draft })
+    startRewrite($, model, draft, true)
+    return
+  }
+  if (surface === 'terminal') {
     $.ui.toast('Master prompt: type a draft in the prompt box first.')
     return
   }
-  await update($, rewrite, () => ({ status: 'busy' }) as Rewrite)
-  try {
-    const r = await $.model.complete({ model, system: MASTER_SYSTEM, prompt: draft, maxTokens: 4096 })
-    if (!r.isAnswered || !r.text.trim()) {
-      $.ui.toast(`Master prompt failed: ${r.isAnswered ? 'empty reply' : r.reason}. Your draft is unchanged.`)
-      await update($, rewrite, () => ({ status: 'idle' }) as Rewrite)
-      return
-    }
-    const rewritten = r.text.trim()
-    if ((await $.prompt.read()).text !== draft) {
-      $.ui.toast('Master prompt: you edited the draft while it was rewriting, so it was left as you typed it.')
-      await update($, rewrite, () => ({ status: 'idle' }) as Rewrite)
-      return
-    }
-    const filled = await $.prompt.fill({ text: rewritten, mode: 'replace' })
-    if (!filled.isFilled) {
-      $.ui.toast('Master prompt: the prompt box could not take the rewrite (a dialog is open?).')
-      await update($, rewrite, () => ({ status: 'idle' }) as Rewrite)
-      return
-    }
-    await update($, rewrite, () => ({ status: 'done', original: draft, rewritten }) as Rewrite)
-  } catch (err) {
-    $.ui.toast(`Master prompt failed: ${String(err)}. Your draft is unchanged.`)
-    await update($, rewrite, () => ({ status: 'idle' }) as Rewrite)
+  await setRewrite($, { status: 'compose', draft: '' })
+}
+
+/** A draft from the bar's field or `/master <draft>`. */
+async function masterDraft($: EngineInterface, model: string, draft: string) {
+  if (!draft.trim()) {
+    $.ui.toast('Master prompt: type your draft first.')
+    return
   }
+  await setRewrite($, { status: 'busy', draft })
+  startRewrite($, model, draft, false)
+}
+
+/** Sends the rewrite as your prompt: this press is your consent. */
+async function send($: EngineInterface, text: string) {
+  if (!text.trim()) return
+  await setRewrite($, IDLE)
+  await $.prompt.submit({ text, asUser: true, consent: 'Send the mastered prompt' })
+}
+
+async function copy($: EngineInterface, text: string, surface: Parameters<EngineInterface['ui']['copy']>[0]['surface']) {
+  const r = await $.ui.copy({ text, surface })
+  $.ui.toast(r.isCopied ? 'Mastered prompt copied: paste it into the prompt box.' : 'Could not copy the prompt here; use Edit to select it.')
 }
 
 async function undo($: EngineInterface) {
   const rw = await read($, rewrite)
   if (rw.status !== 'done') return
   await $.prompt.fill({ text: rw.original, mode: 'replace' })
-  await update($, rewrite, () => ({ status: 'idle' }) as Rewrite)
+  await setRewrite($, IDLE)
 }
 
 export const register: Register = (on, options) => {
@@ -205,19 +277,39 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
-    const refresh = async () => {
-      const now = await $.clock.now()
-      const u = await $.session.usage()
-      const prev = await read($, meters)
-      const m = { ...toMeters(u.context, u.rateLimits, u.promptCache, now), context: prev.context ?? contextPercent(u.context), contextTokens: prev.contextTokens ?? contextTokens(u.context) }
-      if (!same(await read($, meters), m)) await update($, meters, () => m)
-      const t = Math.floor(now / TICK_MS)
-      if ((await read($, tick)) !== t) await update($, tick, () => t)
-    }
+    await $.command.register({
+      name: 'master',
+      description: 'Rewrite a draft into a stronger, more ambitious prompt to review before sending',
+      argumentHint: '<your draft>',
+    })
     await measureContext($)
-    await refresh()
-    // Local reads only: no model calls. Keeps the cache countdown moving between turns.
-    $.clock.every(TICK_MS, () => void refresh().catch(() => {}))
+    await refresh($)
+    // Local reads only: no model calls. Keeps the countdowns and limits moving between turns.
+    $.clock.every(TICK_MS, () => void refresh($).catch(() => {}))
+    return result
+  })
+
+  // `/master <draft>`: the same rewrite, from any surface; the result waits in the bar.
+  on('command.run', { command: 'master' }, async ($, e) => {
+    const draft = e.args.trim()
+    if (!draft) {
+      await setRewrite($, { status: 'compose', draft: '' })
+      return { text: 'Type your draft in the Master prompt field above the prompt box.', isTextDisplayOnly: true }
+    }
+    await masterDraft($, model, draft)
+    return { text: 'Mastering your draft: it will wait above the prompt box for you to send, edit or copy.', isTextDisplayOnly: true }
+  })
+
+  // Every API response carries new usage figures: read them as each step ends, not only after the turn.
+  let lastContext = 0
+  on('turn.step', async function* ($, e, next) {
+    const result = yield* next(e)
+    void refresh($).catch(() => {})
+    const now = await $.clock.now()
+    if (now - lastContext > 3_000) {
+      lastContext = now
+      void measureContext($).catch(() => {})
+    }
     return result
   })
 
@@ -233,7 +325,7 @@ export const register: Register = (on, options) => {
   // Sending the prompt retires the Undo button. Never blocks a submission.
   on('prompt.submit', async ($, e, next) => {
     const sent = await next(e)
-    if ((await read($, rewrite)).status === 'done') await update($, rewrite, () => ({ status: 'idle' }) as Rewrite)
+    if ((await read($, rewrite)).status === 'done') await setRewrite($, IDLE)
     return sent
   }).catch(($, e, next) => next(e))
 
@@ -255,6 +347,41 @@ export const register: Register = (on, options) => {
     ]
 
     const busy = rw.status === 'busy'
+    const term = e.surface === 'terminal'
+    const { Box: PBox, Text: PText, Button: PButton, Input: PInput } = $.ui.resolve(e)
+    /** The Master prompt panel: its own row under the meters while there is a draft or a rewrite to handle. */
+    const panel =
+      rw.status === 'compose' ? (
+        <PBox key="panel" width="100%" flexDirection="column" gap={1}>
+          <PText size="footnote" dimColor>✨ Type or paste the draft to master. The rewrite waits here for you to read before anything is sent.</PText>
+          <PInput key="draft" rows={4} autoFocus placeholder="Your draft prompt…" value={rw.draft} submitLabel="✨ Master it"
+            onSubmit={value => masterDraft($, model, value)} />
+          <PBox flexDirection="row" gap={1}>
+            <PButton key="cancel" label="Cancel" hotkey={term ? 'x' : undefined} onPress={() => setRewrite($, IDLE)} />
+          </PBox>
+        </PBox>
+      ) : rw.status === 'review' ? (
+        <PBox key="panel" width="100%" flexDirection="column" gap={1}>
+          <PText size="footnote" color="claude">✨ Mastered prompt <PText dimColor tabular>{words(rw.original)}→{words(rw.rewritten)} words</PText></PText>
+          <PText key="rewritten" wrap="wrap">{rw.rewritten}</PText>
+          <PBox flexDirection="row" flexWrap="wrap" gap={1}>
+            <PButton key="send" label="Send" variant="primary" hotkey={term ? 's' : undefined} onPress={() => send($, rw.rewritten)}>➤ Send</PButton>
+            <PButton key="edit" label="Edit" hotkey={term ? 'e' : undefined} onPress={() => setRewrite($, { status: 'edit', original: rw.original, rewritten: rw.rewritten })}>✎ Edit</PButton>
+            <PButton key="copy" label="Copy" hotkey={term ? 'c' : undefined} onPress={press => copy($, rw.rewritten, press.surface)}>⧉ Copy</PButton>
+            <PButton key="discard" label="Discard" hotkey={term ? 'd' : undefined} onPress={() => setRewrite($, IDLE)}>✕ Discard</PButton>
+          </PBox>
+        </PBox>
+      ) : rw.status === 'edit' ? (
+        <PBox key="panel" width="100%" flexDirection="column" gap={1}>
+          <PText size="footnote" color="claude">✎ Edit the mastered prompt, then send it</PText>
+          <PInput key="edited" rows={8} autoFocus value={rw.rewritten} submitLabel="➤ Send" onSubmit={value => send($, value)} />
+          <PBox flexDirection="row" gap={1}>
+            <PButton key="back" label="Back" hotkey={term ? 'b' : undefined} onPress={() => setRewrite($, { status: 'review', original: rw.original, rewritten: rw.rewritten })}>← Back</PButton>
+          </PBox>
+        </PBox>
+      ) : null
+    const masterLabel = busy ? 'Mastering…' : rw.status === 'done' || rw.status === 'review' ? 'Again' : 'Master prompt'
+    const showMaster = rw.status !== 'compose' && rw.status !== 'edit'
     /** A narrow window: drop captions and dividers, keep every number. */
     const compact = e.props.bodyColumns < 90
     if (e.surface === 'terminal') {
@@ -280,10 +407,11 @@ export const register: Register = (on, options) => {
           </Text>
           <Text color="promptBorder">│</Text>
           {busy ? <Progress key="busy" label="Rewriting your draft…" color="claude" /> : null}
-          <Button key="master" label={busy ? 'Mastering…' : 'Master prompt'} variant="primary" hotkey="m" onPress={() => master($, model)} />
+          {showMaster ? <Button key="master" label={masterLabel} variant="primary" hotkey="m" onPress={press => master($, model, press.surface)} /> : null}
           {rw.status === 'done' ? <Text key="done" color="success">✓ <Text dimColor>{words(rw.original)}→{words(rw.rewritten)} words</Text></Text> : null}
           {rw.status === 'done' ? <Button key="undo" label="↶ Undo" hotkey="u" onPress={() => undo($)} /> : null}
-          {compact || busy ? null : <Text key="hint" color="inactive">ctrl+x tab, then {rw.status === 'done' ? 'm / u' : 'm'}</Text>}
+          {compact || busy || panel ? null : <Text key="hint" color="inactive">ctrl+x tab, then {rw.status === 'done' ? 'm / u' : 'm'}</Text>}
+          {panel}
         </Box>
       )
     }
@@ -333,9 +461,12 @@ export const register: Register = (on, options) => {
             ↶ Undo <Text dimColor tabular>{words(rw.original)}→{words(rw.rewritten)} words</Text>
           </Button>
         ) : null}
-        <Button key="master" label={busy ? 'Mastering…' : rw.status === 'done' ? 'Again' : 'Master prompt'} variant="primary" onPress={() => master($, model)}>
-          ✨ {busy ? 'Mastering…' : rw.status === 'done' ? 'Again' : 'Master prompt'}{compact || rw.status === 'done' ? '' : ' '}{compact || rw.status === 'done' ? null : <Text size="caption" dimColor>{model}</Text>}
-        </Button>
+        {showMaster ? (
+          <Button key="master" label={masterLabel} variant="primary" onPress={press => master($, model, press.surface)}>
+            ✨ {masterLabel}{compact || masterLabel === 'Again' ? '' : ' '}{compact || masterLabel === 'Again' ? null : <Text size="caption" dimColor>{model}</Text>}
+          </Button>
+        ) : null}
+        {panel}
       </Box>
     )
   })

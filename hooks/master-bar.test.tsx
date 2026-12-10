@@ -35,19 +35,34 @@ function usage(over: Partial<SessionUsage> = {}): SessionUsage {
 }
 
 /** Stands in for the engine: Claude Code's figures, a prompt box, and a model that counts its calls. */
-function world(on: On, u: SessionUsage | ((args: { breakdown?: string }) => SessionUsage), reply = 'MASTERED PROMPT', whileThinking?: () => void, gate?: { promise: Promise<void> }) {
+/**
+ * `appBox`: the Desktop app, which draws its own prompt box: a plugin reads it empty and cannot fill it.
+ */
+function world(on: On, u: SessionUsage | ((args: { breakdown?: string }) => SessionUsage), reply = 'MASTERED PROMPT', whileThinking?: () => void, gate?: { promise: Promise<void> }, opts: { appBox?: boolean } = {}) {
   const clock = mock.clock(on, { now: T0 })
   const box = { text: '', cursor: 0 }
   const calls: { system?: string; prompt: string; model: string }[] = []
   on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
   on('session.measure', (_, e) => ({ changed: e.changed }) as never)
   on('session.usage', (_, e) => ({ value: typeof u === 'function' ? u(e as { breakdown?: string }) : u }) as never)
-  on('prompt.read', () => ({ value: { ...box } }))
+  on('prompt.read', () => ({ value: opts.appBox ? { text: '', cursor: 0 } : { ...box } }))
   on('prompt.fill', (_, e) => {
+    if (opts.appBox) return { isFilled: false, refusal: 'no_composer', text: '', cursor: 0 } as never
     box.text = e.text
     box.cursor = e.text.length
     return { isFilled: true, text: box.text, cursor: box.cursor }
   })
+  const sent: { text: string; asUser?: boolean }[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push({ text: e.text, asUser: (e.origin as { asUser?: boolean } | undefined)?.asUser })
+    return { text: e.text } as never
+  })
+  const copied: string[] = []
+  on('ui.copy', (_, e) => {
+    copied.push(e.text)
+    return { value: { isCopied: true } } as never
+  })
+  on('command.register', (_, e) => ({ value: { command: (e as { name: string }).name } }) as never)
   on('model.complete', async (_, e) => {
     calls.push({ system: e.system, prompt: e.prompt, model: e.model })
     whileThinking?.()
@@ -66,7 +81,7 @@ function world(on: On, u: SessionUsage | ((args: { breakdown?: string }) => Sess
     toasts.push(String((e as { text?: unknown }).text))
     return { value: undefined } as never
   })
-  return { clock, box, calls, toasts }
+  return { clock, box, calls, toasts, sent, copied }
 }
 
 const start = ($: Engine, surface: 'terminal' | 'desktop') =>
@@ -236,13 +251,14 @@ test('session.measure pushes new figures into the bar', async ($, on) => {
 })
 
 test('Master prompt rewrites the draft into the box, once per press, and Undo restores it', async ($, on) => {
-  const { box, calls } = world(on, usage())
+  const { box, calls, clock } = world(on, usage())
   for (const surface of SURFACES) {
     calls.length = 0
     await start($, surface)
     box.text = 'fix the login bug'
     const ui = await $.ui.mount({ ...BAND, surface })
     await ui.press({ key: 'master' })
+    await clock.settle()
     expect(calls).toHaveLength(1)
     expect(calls[0]?.prompt).toBe('fix the login bug')
     expect(calls[0]?.model).toBe('opus')
@@ -267,53 +283,139 @@ test('a spinner shows while the draft is being rewritten', async ($, on) => {
     await start($, surface)
     box.text = 'add dark mode'
     const ui = await $.ui.mount({ ...BAND, surface })
-    const pressed = ui.press({ key: 'master' })
+    await ui.press({ key: 'master' })
     await clock.settle()
     // A surface that does not draw Progress gets its label as text instead.
     const spinner = async () => (await ui.find({ type: 'Progress' })) ?? (await ui.find({ type: 'Text', text: /Rewriting your draft/ }))
     expect(await spinner()).toBeDefined()
     expect((await ui.find({ type: 'Button', key: 'master' }))?.props.label).toBe('Mastering…')
     release()
-    await pressed
+    await clock.settle()
     expect(await spinner()).toBeUndefined()
     expect(box.text).toBe('MASTERED PROMPT')
+    await ui.press({ key: 'undo' }) // back to idle for the next surface
     await ui.unmount()
   }
 })
 
-test('an empty draft makes no model call', async ($, on) => {
-  const { calls, box, toasts } = world(on, usage())
+test('in the terminal an empty draft makes no model call', async ($, on) => {
+  const { calls, box, toasts, clock } = world(on, usage())
   await start($, 'terminal')
   box.text = '   '
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   await ui.press({ key: 'master' })
+  await clock.settle()
   expect(calls).toHaveLength(0)
   expect(box.text).toBe('   ')
   expect(toasts.join()).toContain('type a draft')
   await ui.unmount()
 })
 
-test('a draft edited while rewriting is left alone', async ($, on) => {
-  const { calls, box, toasts } = world(on, usage(), 'MASTERED PROMPT', () => {
+test('a draft edited while rewriting is left alone, the rewrite kept in the bar', async ($, on) => {
+  const { calls, box, toasts, clock } = world(on, usage(), 'MASTERED PROMPT', () => {
     box.text = 'fix the login bug, and the logout one'
   })
   await start($, 'terminal')
   box.text = 'fix the login bug'
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   await ui.press({ key: 'master' })
+  await clock.settle()
   expect(calls).toHaveLength(1)
   expect(box.text).toBe('fix the login bug, and the logout one')
-  expect(toasts.join()).toContain('left as you typed it')
+  expect(toasts.join()).toContain('kept in the bar')
+  expect(await ui.find({ type: 'Text', text: 'MASTERED PROMPT' })).toBeDefined()
   await ui.unmount()
 })
 
 test('the model option picks the model', { options: { model: 'sonnet' } }, async ($, on) => {
-  const { calls, box } = world(on, usage())
+  const { calls, box, clock } = world(on, usage())
   await start($, 'desktop')
   box.text = 'write a README'
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: 'sonnet' })).toBeDefined() // the button names its model
   await ui.press({ key: 'master' })
+  await clock.settle()
   expect(calls[0]?.model).toBe('sonnet')
+  await ui.unmount()
+})
+
+test('Desktop app: the bar takes the draft, masters it, and Send sends it as yours', async ($, on) => {
+  const { calls, clock, sent } = world(on, usage(), 'Fix the login bug end to end, with a regression test.', undefined, undefined, { appBox: true })
+  await start($, 'desktop')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'master' })
+  await clock.settle()
+  expect(calls).toHaveLength(0) // the app's box reads empty: no call, the field opens instead
+  expect(await ui.find({ type: 'Input', key: 'draft' })).toBeDefined()
+  await ui.input({ key: 'draft', text: 'fix the login bug' })
+  await clock.settle()
+  expect(calls).toHaveLength(1)
+  expect(calls[0]?.prompt).toBe('fix the login bug')
+  expect(await ui.find({ type: 'Text', text: 'Fix the login bug end to end, with a regression test.' })).toBeDefined()
+  expect(sent).toHaveLength(0) // nothing is sent until you press Send
+  await ui.press({ key: 'send' })
+  expect(sent).toEqual([{ text: 'Fix the login bug end to end, with a regression test.', asUser: true }])
+  expect(await ui.find({ type: 'Button', key: 'send' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('Desktop app: Edit changes the rewrite before sending; Copy and Discard work', async ($, on) => {
+  const { clock, sent, copied } = world(on, usage(), 'MASTERED PROMPT', undefined, undefined, { appBox: true })
+  await start($, 'desktop')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'master' })
+  await ui.input({ key: 'draft', text: 'add dark mode' })
+  await clock.settle()
+  await ui.press({ key: 'copy' })
+  expect(copied).toEqual(['MASTERED PROMPT'])
+  await ui.press({ key: 'edit' })
+  expect((await ui.find({ type: 'Input', key: 'edited' }))?.props.value).toBe('MASTERED PROMPT')
+  await ui.input({ key: 'edited', text: 'MASTERED PROMPT, in under a day' })
+  expect(sent.map(s => s.text)).toEqual(['MASTERED PROMPT, in under a day'])
+  await ui.press({ key: 'master' })
+  await ui.input({ key: 'draft', text: 'another' })
+  await clock.settle()
+  await ui.press({ key: 'discard' })
+  expect(await ui.find({ type: 'Button', key: 'send' })).toBeUndefined()
+  expect(sent).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('/master <draft> rewrites from any surface and waits in the bar', async ($, on) => {
+  const { calls, clock, sent } = world(on, usage(), 'MASTERED PROMPT', undefined, undefined, { appBox: true })
+  await start($, 'desktop')
+  const out = await $.command.run({ command: 'master', args: 'make the tests faster' } as never)
+  expect(out.text).toContain('Mastering your draft')
+  await clock.settle()
+  expect(calls[0]?.prompt).toBe('make the tests faster')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: 'MASTERED PROMPT' })).toBeDefined()
+  await ui.press({ key: 'send' })
+  expect(sent[0]?.text).toBe('MASTERED PROMPT')
+  await ui.unmount()
+})
+
+test('a failed rewrite says why and keeps the draft', async ($, on) => {
+  const { clock, toasts } = world(on, usage(), '', undefined, undefined, { appBox: true })
+  await start($, 'desktop')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'master' })
+  await ui.input({ key: 'draft', text: 'keep me' })
+  await clock.settle()
+  expect(toasts.join()).toContain('empty reply')
+  expect((await ui.find({ type: 'Input', key: 'draft' }))?.props.value).toBe('keep me')
+  await ui.unmount()
+})
+
+test('usage limits refresh within five seconds, with no model call', async ($, on) => {
+  let pct = 40
+  const { clock, calls } = world(on, () => usage({ rateLimits: [{ kind: 'five_hour', percentUsed: pct }, { kind: 'seven_day', percentUsed: 10 }] }))
+  await start($, 'terminal')
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.findAll({ type: 'Text' })).map(x => x.text).join()).toContain('40%')
+  pct = 47
+  await clock.advance(5_000)
+  expect((await ui.findAll({ type: 'Text' })).map(x => x.text).join()).toContain('47%')
+  expect(calls).toHaveLength(0)
   await ui.unmount()
 })
